@@ -1,0 +1,70 @@
+# Runs the automated tests, builds the Docker image and checks that the API inside it really works
+# (real SyncNet + face detector; first with an UNTRAINED smoke-test head, then with the REAL model files of models/).
+name: tests and docker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu torch
+      - run: pip install -r docker/requirements-serve.txt pytest httpx matplotlib -e .
+      - run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build the image (downloads the pretrained SyncNet weights)
+        run: docker build -t autosync .
+      - name: smoke-test model files (untrained head; answers are meaningless, the pipeline is what is tested)
+        run: |
+          mkdir -p models_smoke
+          docker run --rm -u root -v "$PWD/models_smoke:/out" autosync python scripts/make_smoke_model.py --out /out
+          sudo chmod -R a+r models_smoke
+      - name: start the API
+        run: |
+          docker run -d --name api -p 8000:8000 -v "$PWD/models_smoke:/models:ro" autosync
+          for i in $(seq 1 30); do curl -fs localhost:8000/health && break; sleep 2; done
+          curl -fs localhost:8000/health
+          curl -fs localhost:8000/ | grep -q AutoSync
+      - name: one real job (SyncNet's example video, its own sound moved by 0.30 s)
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg jq
+          docker cp api:/opt/syncnet_python/data/example.avi example.avi
+          ffmpeg -y -v error -i example.avi -vn -af adelay=300:all=1 audio_late.wav
+          J=$(curl -fs -F video=@example.avi -F audio=@audio_late.wav -F use_camera_sound=true localhost:8000/api/sync | jq -r .job_id)
+          for i in $(seq 1 120); do S=$(curl -fs localhost:8000/api/jobs/$J); ST=$(echo "$S" | jq -r .status); [ "$ST" = done ] || [ "$ST" = failed ] && break; sleep 5; done
+          echo "$S" | jq .
+          test "$ST" = done
+          echo "$S" | jq -e '.report.offset_s != null and (.report.offset_s - 0.30) < 0.041 and (.report.offset_s - 0.30) > -0.041'
+          echo "$S" | jq -e '.report.tracks | length >= 1'
+          echo "$S" | jq -e '.files | index("synced.mp4") != null'
+          curl -fs -o synced.mp4 "localhost:8000/api/jobs/$J/files/synced.mp4" && test -s synced.mp4
+      - name: restart the API with the REAL model files of this repository (models/)
+        run: |
+          docker rm -f api
+          (cd models && sha256sum -c SHA256SUMS)
+          docker run -d --name api_real -p 8000:8000 -v "$PWD/models:/models:ro" autosync
+          for i in $(seq 1 30); do curl -fs localhost:8000/health && break; sleep 2; done
+          curl -fs localhost:8000/health
+          curl -fs localhost:8000/ | grep -q AutoSync
+      - name: one real job with the REAL model (face model only, camera sound switched off)
+        run: |
+          J=$(curl -fs -F video=@example.avi -F audio=@audio_late.wav -F use_camera_sound=false localhost:8000/api/sync | jq -r .job_id)
+          for i in $(seq 1 120); do S=$(curl -fs localhost:8000/api/jobs/$J); ST=$(echo "$S" | jq -r .status); [ "$ST" = done ] || [ "$ST" = failed ] && break; sleep 5; done
+          echo "$S" | jq .
+          test "$ST" = done
+          echo "$S" | jq -e '.report.offset_s != null and .report.offset_s > 0.10 and .report.offset_s < 0.50'
+          echo "$S" | jq -e '.report.tracks | length >= 1'
+          echo "$S" | jq -e '.files | index("synced.mp4") != null'
+      - if: always()
+        run: docker logs api || true; docker logs api_real || true

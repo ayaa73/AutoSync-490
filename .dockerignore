@@ -1,0 +1,14 @@
+data/
+models/
+third_party/
+notebooks/
+tests/
+docs/
+**/__pycache__
+**/*.pyc
+*.egg-info
+.pytest_cache
+.git
+*.mp4
+*.wav
+*.zip

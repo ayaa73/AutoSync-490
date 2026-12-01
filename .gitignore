@@ -1,0 +1,18 @@
+# code only: no data, faces, audio or caches in this repository; the only weights kept are the final trained head in models/ (0.4 MB)
+/data/
+!src/autosync/data/
+*.mp4
+*.avi
+*.mov
+*.wav
+*.npz
+*.npy
+*.pt
+!models/best.pt
+*.pth
+*.model
+*.tar
+*.zip
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/

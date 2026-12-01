@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autosync"
+version = "0.1.0"
+description = "EECE 490 AutoSync: match and align separately recorded audio to video"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "soundfile", "opencv-python-headless", "python_speech_features"]
+
+[project.optional-dependencies]
+train = ["torch", "webrtcvad-wheels", "scenedetect==0.6.7.1", "tqdm"]
+dev = ["pytest", "httpx"]
+serve = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

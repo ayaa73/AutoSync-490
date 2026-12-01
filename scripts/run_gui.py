@@ -178,6 +178,8 @@ def main(argv=None) -> int:
     names = {"ckpt": "AUTOSYNC_CKPT", "conf": "AUTOSYNC_CONF", "syncnet": "AUTOSYNC_SYNCNET"}
     for key, var in names.items():
         os.environ[var] = str(paths[key][0])
+    if args.host in ("127.0.0.1", "localhost", "::1"):
+        os.environ.setdefault("AUTOSYNC_DEV", "1")
     if args.results:
         os.environ["AUTOSYNC_RESULTS"] = args.results if os.name == "nt" else args.results.replace(";", ":")
     if not os.environ.get("AUTOSYNC_WORK"):

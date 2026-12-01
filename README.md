@@ -111,7 +111,16 @@ It checks the model files (if one is missing it says which one and where it look
 opens it in the browser and prints `AutoSync is running at http://127.0.0.1:8000  (press Ctrl+C to stop)`. If port
 8000 is busy it takes the next free one and says so. The page is only reachable from this computer (`127.0.0.1`).
 
-**The strip under the title** shows the numbers the server reads from the confidence file: `Right answer = within
+**User page (`/`)**: upload a video and a separate audio recording, follow the progress, and watch the before and
+after videos. The **+** button moves the audio earlier and **−** moves it later. Change the step size to control
+how far it moves. **Reset** restores the first synced version. You can download the current video and an HTML report.
+
+**Developer dashboard (`/dev`)**: the local launcher enables it on loopback by default. To enable it when
+starting Uvicorn directly, set `AUTOSYNC_DEV=1`. With Docker, pass `-e AUTOSYNC_DEV=1` to `docker run`.
+When the setting is unset or differs from `1`, `/dev` returns 404. The setting controls the dashboard route.
+The existing API routes retain their default responses.
+
+**The developer dashboard strip** shows the numbers the server reads from the confidence file: `Right answer = within
 80 ms` (the window of error, 2 frames), `automatic when confidence >= 0.823` (the threshold of the final model file; the page reads it from the confidence file, so it follows the file), the model name and
 CPU / GPU.
 

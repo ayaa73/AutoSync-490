@@ -17,18 +17,39 @@ import pytest
 
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
-from test_api import FAKE_TOOL, client, wait  # noqa: E402,F401  (client is a pytest fixture)
+from test_api import FAKE_TOOL, _real_media, client, wait  # noqa: E402,F401  (client is a pytest fixture)
 
 REPO = Path(__file__).resolve().parents[1]
 RUN_GUI = REPO / "scripts" / "run_gui.py"
-PAGE = REPO / "src" / "autosync" / "serving" / "static" / "index.html"
+SERVING = REPO / "src" / "autosync" / "serving"
+PAGE = SERVING / "dev.html"
 
 
 # ---- 1. the page ----------------------------------------------------------------------------------------------------
 
-def test_page_has_the_strip_and_no_hard_coded_window(client):
+def test_customer_page_and_developer_gate(client, monkeypatch):
     c, _ = client
+    monkeypatch.delenv("AUTOSYNC_DEV", raising=False)
+    for env in (None, "0", "true"):
+        if env is not None:
+            monkeypatch.setenv("AUTOSYNC_DEV", env)
+        assert c.get("/dev").status_code == 404
+        assert c.get("/static/dev.html").status_code == 404
+    monkeypatch.setenv("AUTOSYNC_DEV", "1")
     html = c.get("/").text
+    visible_text = re.sub(r"<[^>]*>", " ", html)
+    assert not re.search(r"\b(?:confidence|auto|review)\b", visible_text, re.I)
+    assert re.search(r'id="step"[^>]*value="20" min="1" max="1000"', html)
+    assert '/static/dashboard.css' in html and c.get('/static/dashboard.css').status_code == 200
+    dev = c.get("/dev")
+    assert dev.status_code == 200 and dev.headers['cache-control'] == 'no-store'
+    assert all(word in dev.text for word in ("Confidence", "AUTO", "REVIEW", '/static/dashboard.css'))
+
+
+def test_page_has_the_strip_and_no_hard_coded_window(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setenv("AUTOSYNC_DEV", "1")
+    html = c.get("/dev").text
     assert "within 1 frame (40 ms)" not in html            # the window now comes from api/info / the report
     assert "within 1 frame (right)" not in html and "Calib split are within 1 frame" not in html
     for i in ('id="strip"', 'id="missing_box"', 'id="t_tol"', 'id="video_pick"', 'id="audio_pick"'):
@@ -62,6 +83,8 @@ def test_page_script_passes_a_syntax_check(tmp_path):
     js = re.search(r"<script>(.*)</script>", PAGE.read_text(encoding="utf-8"), re.S).group(1)
     (tmp_path / "page.js").write_text(js, encoding="utf-8")
     p = subprocess.run([node, "--check", str(tmp_path / "page.js")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    p = subprocess.run([node, "--check", str(SERVING / "static" / "customer.js")], capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
 
 
@@ -188,7 +211,7 @@ def _start(args, env):
 def _get(url):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(url, timeout=5) as r:
+        with opener.open(url, timeout=20) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -207,6 +230,8 @@ def test_run_gui_really_starts_and_answers(tmp_path):
         assert info["window_ms"] == 80 and info["thresholds"]["face_auto"] == 0.75 and info["missing"] == {}
         assert info["model"] == "fake_w80"                     # from confidence_fake_w80.json
         st, body = _get(url + "/")
+        assert st == 200 and b'id="timeline"' in body
+        st, body = _get(url + "/dev")
         assert st == 200 and b'id="strip"' in body
     finally:
         proc.terminate()
@@ -245,6 +270,108 @@ def _browser():
     return sync_playwright
 
 
+def _launch_browser(playwright):
+    failures = []
+    for channel in (None, "msedge", "chrome"):
+        try:
+            return playwright.chromium.launch(channel=channel)
+        except Exception as exc:  # noqa: BLE001
+            failures.append(str(exc))
+    pytest.skip(f"no Chromium: {failures[0]}")
+
+
+@pytest.mark.skipif(not _can_listen(), reason="this sandbox does not allow sockets")
+def test_customer_adjusts_and_downloads_the_current_video(tmp_path):
+    sp = _browser()
+    if sp is None:
+        pytest.skip("playwright is not installed")
+    install = fake_install(tmp_path)
+    install["tool"].write_text(FAKE_TOOL.replace('"offset_s": 2.0', '"offset_s": 0.12'))
+    clip, sound = _real_media(tmp_path)
+    proc, url, _ = _start(["--no-browser", "--port", "0", *path_args(install)], clean_env(tmp_path, install["tool"]))
+    try:
+        with sp() as p, _launch_browser(p) as browser:
+            page = browser.new_page()
+            calls = []
+
+            def adjust(route):
+                offset, = re.findall(r'name="offset_s"\r\n\r\n(-?[\d.]+)', route.request.post_data)
+                calls.append(float(offset))
+                if len(calls) == 1:
+                    route.fulfill(status=422, json={"message": "Couldn’t export this MP4."})
+                else:
+                    route.fulfill(json={"shift_ms": round(float(offset) * 1000), "render": f"{len(calls):032x}"})
+
+            def constrain(route):
+                response = route.fetch()
+                state = response.json()
+                if state["status"] == "done":
+                    state["max_shift_ms"] = 2000
+                route.fulfill(response=response, json=state)
+
+            page.route("**/adjust?view=customer", adjust)
+            page.route("**/api/jobs/*?view=customer", constrain)
+            page.route("**/audio?view=customer", lambda r: r.fulfill(content_type="audio/wav", body=sound))
+            page.route("**/files/preview.mp4?view=customer", lambda r: r.fulfill(content_type="video/mp4", body=clip))
+            page.route("**/files/shifted.mp4?*", lambda r: r.fulfill(
+                content_type="video/mp4", body=clip, headers={"Content-Disposition": "attachment; filename=synced-video.mp4"}))
+            page.goto(url)
+            page.set_input_files('input[name="video"]', {"name": "my-video.mp4", "mimeType": "video/mp4", "buffer": clip})
+            page.set_input_files('input[name="audio"]', {"name": "my-audio.wav", "mimeType": "audio/wav", "buffer": sound})
+            page.get_by_role("button", name="Sync", exact=True).click()
+            page.wait_for_selector("#result:not([hidden])")
+            assert page.locator("#step").input_value() == "20"
+            assert page.locator("#timeline .done").count() == 5
+            assert page.locator("#shift-label").inner_text() == "Audio earlier · 120 ms"
+            source = page.locator("#after").get_attribute("src")
+            page.get_by_role("button", name="10 ms", exact=True).click()
+            for button in ("plus", "minus"):
+                page.locator(f"#{button}").evaluate("(element) => { for (let i = 0; i < 30; i++) element.click(); }")
+            page.keyboard.press("Shift+ArrowRight")
+            assert page.locator("#shift-label").inner_text() == "Audio earlier · 220 ms"
+            assert page.locator("#after").get_attribute("src") == source and calls == []
+
+            page.locator("#step").fill("1000")
+            page.locator("#plus").click(click_count=2)
+            assert page.locator("#shift-label").inner_text() == "Audio earlier · 2000 ms"
+            assert "limit" in page.locator("#shift-limit").inner_text()
+            page.get_by_role("button", name="Reset").click()
+            assert page.locator("#shift-label").inner_text() == "Audio earlier · 120 ms"
+            page.get_by_role("button", name="40 ms", exact=True).click()
+            page.locator("#minus").click()
+
+            page.reload()
+            page.wait_for_selector("#result:not([hidden])")
+            assert page.locator("#shift-label").inner_text() == "Audio earlier · 80 ms"
+            page.get_by_role("button", name="Save video").click()
+            page.get_by_role("alert").wait_for()
+            assert page.get_by_role("alert").inner_text() == "Couldn’t export this MP4."
+            assert page.locator("#after").get_attribute("src") == source
+            with page.expect_download() as download:
+                page.get_by_role("button", name="Try again").click()
+            assert download.value.suggested_filename == "synced-video.mp4"
+            assert calls == pytest.approx([0.08, 0.08])
+            with page.expect_download() as download:
+                page.get_by_role("button", name="Get report").click()
+            report = download.value.path().read_text(encoding="utf-8")
+            assert all(value in report for value in ("my-video.mp4", "my-audio.wav", "80 ms"))
+
+            page.route("**/api/jobs/*?view=customer", lambda route: route.fulfill(json={
+                "status": "failed", "step": 3, "code": "RuntimeError: /private/server/file", "log": ["Traceback"]}))
+            page.set_input_files('input[name="video"]', {"name": "my-video.mp4", "mimeType": "video/mp4", "buffer": clip})
+            page.set_input_files('input[name="audio"]', {"name": "my-audio.wav", "mimeType": "audio/wav", "buffer": sound})
+            page.get_by_role("button", name="Sync", exact=True).click()
+            page.get_by_role("alert").wait_for()
+            assert page.get_by_role("alert").inner_text() == (
+                "Something went wrong with this video. Please try another file or try again.")
+            assert page.locator("#after").get_attribute("src") == source
+            assert not re.search(r"RuntimeError|Traceback|/private/server", page.locator("body").inner_text())
+    finally:
+        proc.terminate()
+        proc.communicate(timeout=20)
+
+
+
 @pytest.mark.skipif(not _can_listen(), reason="this sandbox does not allow sockets")
 def test_page_in_a_browser_shows_the_80_ms_window(tmp_path):
     sp = _browser()
@@ -254,14 +381,11 @@ def test_page_in_a_browser_shows_the_80_ms_window(tmp_path):
     proc, url, _ = _start(["--no-browser", "--port", "0", *path_args(f)], clean_env(tmp_path, f["tool"]))
     try:
         with sp() as p:
-            try:
-                b = p.chromium.launch()
-            except Exception as e:  # noqa: BLE001
-                pytest.skip(f"no Chromium: {e}")
+            b = _launch_browser(p)
             pg = b.new_page()
             errors = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(url + "/")
+            pg.goto(url + "/dev")
             pg.wait_for_selector("#strip_window")
             strip = pg.inner_text("#strip")
             assert "within 80 ms" in strip and "≥ 0.75" in strip and "model fake_w80" in strip
@@ -299,12 +423,9 @@ def test_page_says_when_model_files_are_missing_and_when_the_program_closed(tmp_
     proc, url, _ = _start(["--no-browser", "--port", "0", *path_args(f)], env)
     try:
         with sp() as p:
-            try:
-                b = p.chromium.launch()
-            except Exception as e:  # noqa: BLE001
-                pytest.skip(f"no Chromium: {e}")
+            b = _launch_browser(p)
             pg = b.new_page()
-            pg.goto(url + "/")
+            pg.goto(url + "/dev")
             pg.wait_for_selector("#strip_window")
             assert pg.is_hidden("#missing_box") and pg.is_enabled("#go")
             (tmp_path / "v.mp4").write_bytes(b"vid")
@@ -322,8 +443,9 @@ def test_page_says_when_model_files_are_missing_and_when_the_program_closed(tmp_
             # the missing-files box: same page, with api/info answering that a file is missing
             pg.route("**/api/info", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(
                 {"window_ms": 80, "thresholds": {"face_auto": 0.75}, "missing": {"trained head (AUTOSYNC_CKPT)": "/x"}})))
-            pg.route("**/", lambda r: r.fulfill(status=200, content_type="text/html", body=PAGE.read_text(encoding="utf-8")))
-            pg.goto(url + "/")
+            pg.route("**/dev", lambda r: r.fulfill(path=PAGE))
+            pg.route("**/static/dashboard.css", lambda r: r.fulfill(path=SERVING / "static" / "dashboard.css"))
+            pg.goto(url + "/dev")
             pg.wait_for_selector("#missing_box:not(.hidden)")
             assert pg.inner_text("#missing_box") == ("The model files are not found: trained head (AUTOSYNC_CKPT). "
                                                      "Ask the person who set this up.")

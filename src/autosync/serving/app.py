@@ -7,6 +7,7 @@ src/autosync and scripts/, evaluation in scripts/evaluate.py, serving here.
 
 Endpoints
   GET  /                      the web page (upload a video + an audio file, watch BEFORE / AFTER, download)
+  GET  /dev                   the developer dashboard, when AUTOSYNC_DEV=1
   GET  /health                200 when the model files are present ({"ok": true, ...})
   GET  /api/info              model files, thresholds, window of error (window_ms: 80 from 28 Nov), device, upload checks
                               (ffprobe found?), limits, feedback on/off
@@ -20,8 +21,8 @@ Endpoints
                                "error": last non-empty line of the tool's output (<= 300 characters) when failed}
   GET  /api/jobs/{id}/files/{name}   download one output video (1_BEFORE_*, 2_AFTER_*, synced.mp4, 3_ADJUSTED_*)
                               or report.json
-  GET  /api/jobs/{id}/audio   the audio file as AAC (.m4a), for the page's live +/- preview
-  POST /api/jobs/{id}/adjust  form field offset_s -> writes 3_ADJUSTED_by_hand_<offset>s.mp4 (the user's final touch:
+  GET  /api/jobs/{id}/audio   the audio file as AAC (.m4a), for live browser preview
+  POST /api/jobs/{id}/adjust  form field offset_s -> writes 3_ADJUSTED_by_hand_<offset>s_<render>.mp4 (the user's final touch:
                               the same shift as the tool's, with the offset the person chose with the +/- buttons)
                               (rate limited like POST /api/sync: 429 + Retry-After)
   POST /api/jobs/{id}/feedback  form fields correct (yes|no|unsure), offset_s (optional), comment (optional, <= 500
@@ -39,6 +40,7 @@ outside the job folder. One job runs at a time (one GPU / CPU); others wait in a
 IP addresses in memory only (never written to a file); the feedback log has no IP, no file names and no media.
 
 Configuration (environment variables)
+  AUTOSYNC_DEV       1 = enable the developer dashboard                                        [off]
   AUTOSYNC_SYNCNET   syncnet_python folder (with data/syncnet_v2.model and the S3FD weights)  [/opt/syncnet_python]
   AUTOSYNC_CKPT      trained head, best.pt                                                     [/models/best.pt]
   AUTOSYNC_CONF      calibrator json (confidence_<TAG>.json)                                    [/models/confidence.json]
@@ -59,6 +61,7 @@ Run:  uvicorn autosync.serving.app:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 
+import asyncio
 import collections
 import json
 import math
@@ -71,20 +74,26 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool     # (FastAPI's own dependency) ffprobe off the event loop
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from autosync import constants as C
-from autosync.media import MAX_SHIFT_S, browser_audio, shift_and_mux
-from autosync.serving import results as saved
+from autosync.media import MAX_SHIFT_S, shift_and_mux
+from autosync.serving import playback, results as saved
 
 ROOT = Path(__file__).resolve().parents[3]
 STATIC = Path(__file__).resolve().parent / "static"
+PROGRESS_STEP = re.compile(r"^([1-5])/5\s")
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".mpg", ".mpeg", ".3gp"}
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mov", ".webm", ".amr"}
 
@@ -143,19 +152,24 @@ def ffprobe(path: Path) -> Optional[dict]:
         return None
     streams = info.get("streams") or []
     kinds = {s.get("codec_type") for s in streams}
-    durs = []
-    for x in [info.get("format", {}).get("duration")] + [s.get("duration") for s in streams]:
+    def duration(x):
         try:
-            if x is not None and math.isfinite(float(x)) and float(x) > 0:
-                durs.append(float(x))
+            value = float(x)
+            return value if math.isfinite(value) and value > 0 else None
         except (TypeError, ValueError):
-            pass
+            return None
     if not kinds - {None}:
         return None                                             # not a media file ffprobe understands
-    return {"video": "video" in kinds, "audio": "audio" in kinds, "duration": durs[0] if durs else None}
+    container = duration(info.get("format", {}).get("duration"))
+    lengths = {}
+    for stream in streams:
+        lengths.setdefault(stream.get("codec_type"), duration(stream.get("duration")) or container)
+    return {"video": "video" in kinds, "audio": "audio" in kinds,
+            "duration": container or lengths.get("video") or lengths.get("audio"),
+            "video_duration": lengths.get("video"), "audio_duration": lengths.get("audio")}
 
 
-def check_upload(path: Path, kind: str, max_seconds: float):
+def check_upload(path: Path, kind: str, max_seconds: float, customer: bool = False):
     """Raise a plain 400 / 413 when the file cannot be used. kind: "video" or "audio"."""
     noun = "video file" if kind == "video" else "audio file"
     info = ffprobe(path)
@@ -166,13 +180,19 @@ def check_upload(path: Path, kind: str, max_seconds: float):
     if not info[kind]:
         what = "no picture (no video stream)" if kind == "video" else "no sound (no audio stream)"
         raise HTTPException(400, f"The {noun} has {what}; please upload a file that contains {kind}.")
+    if customer and kind == "video" and not info["audio"]:
+        raise HTTPException(400, "The video needs an audio track. Choose a video with sound.")
     d = info["duration"]
-    if d is not None and d < C.MIN_OVERLAP_S:
-        raise HTTPException(400, f"The {noun} is too short ({d:.1f} s); AutoSync needs at least "
+    stream_duration = info.get(f"{kind}_duration") or d
+    if customer and stream_duration is None:
+        raise HTTPException(400, f"The duration of the {noun} could not be read. Choose another file.")
+    if stream_duration is not None and stream_duration < C.MIN_OVERLAP_S:
+        raise HTTPException(400, f"The {noun} is too short ({stream_duration:.1f} s); AutoSync needs at least "
                                  f"{C.MIN_OVERLAP_S:g} seconds.")
     if d is not None and max_seconds > 0 and d > max_seconds:
         raise HTTPException(413, f"The {noun} is too long ({d:.0f} s); this server accepts at most "
                                  f"{max_seconds:g} seconds.")
+    return stream_duration
 
 
 class RateLimiter:
@@ -222,9 +242,10 @@ class Jobs:
         self.feedback_lock = threading.Lock()
 
     def start(self):
-        if self.worker is None or not self.worker.is_alive():
-            self.worker = threading.Thread(target=self._loop, daemon=True)
-            self.worker.start()
+        with self.lock:
+            if self.worker is None or not self.worker.is_alive():
+                self.worker = threading.Thread(target=self._loop, daemon=True)
+                self.worker.start()
 
     def waiting(self) -> int:
         with self.lock:
@@ -246,10 +267,18 @@ class Jobs:
 
     def remove(self, jid: str):
         with self.lock:
-            job = self.jobs.pop(jid, None)
-        if job:
+            job = self.jobs.get(jid)
+            if job is None or job["status"] == "running":
+                return None
+            lock = job.setdefault("_adjust_lock", threading.Lock())
+            if not lock.acquire(blocking=False):
+                return None
+            del self.jobs[jid]
+        try:
             shutil.rmtree(job["dir"], ignore_errors=True)
-        return job
+            return job
+        finally:
+            lock.release()
 
     def cleanup(self, keep_hours: float):
         now = time.time()
@@ -262,7 +291,10 @@ class Jobs:
     def _loop(self):
         while True:
             jid = self.q.get()
-            job = self.get(jid)
+            with self.lock:
+                job = self.jobs.get(jid)
+                if job is not None:
+                    job["status"], job["started"] = "running", time.time()
             if job is not None:
                 self._run(job)
 
@@ -276,7 +308,6 @@ class Jobs:
             cmd.append("--no-gcc")
         if s["enhance"] not in ("", "none"):
             cmd += ["--enhance", s["enhance"]]
-        job["status"], job["started"] = "running", time.time()
         last = ""                                                # last non-empty line of the tool's output
         try:
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -286,6 +317,9 @@ class Jobs:
                 if line.split("\r")[-1].strip():
                     last = line.split("\r")[-1].strip()
                 if line and not line.startswith("\r"):
+                    step = PROGRESS_STEP.match(line)
+                    if step:
+                        job["step"] = max(job.get("step", 0), int(step[1]))
                     job["log"].append(line[-300:])
                     del job["log"][:-200]
             p.wait()
@@ -301,6 +335,7 @@ class Jobs:
                 job["status"] = "failed"
         except Exception as e:  # noqa: BLE001  (any failure is reported to the user, the server keeps running)
             msg = f"{type(e).__name__}: {e}".replace(str(d) + "/", "").replace(str(d), "")
+            job["log"].append(_short(msg))
             job["error"], job["status"] = _short(msg), "failed"
         job["seconds"] = round(time.time() - job["started"], 1)
 
@@ -312,10 +347,124 @@ def _short(text: str, n: int = 300) -> str:
 
 
 JOBS = Jobs()
-app = FastAPI(title="AutoSync API", version="1.0",
+
+
+def _clean_startup_jobs():
+    s = settings()
+    cutoff = time.time() - float(s["keep_hours"]) * 3600
+    for directory in Path(s["work"]).glob("*"):
+        if re.fullmatch(r"[0-9a-f]{12}", directory.name) and directory.is_dir() and not directory.is_symlink():
+            with suppress(OSError):
+                if directory.stat().st_mtime < cutoff:
+                    shutil.rmtree(directory, ignore_errors=True)
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    await run_in_threadpool(_clean_startup_jobs)
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+
+    def handle_reset(active_loop, context):
+        error, handle = context.get("exception"), context.get("handle")
+        if (isinstance(error, ConnectionResetError) and getattr(error, "winerror", None) == 10054
+                and "_ProactorBasePipeTransport._call_connection_lost" in repr(handle)):
+            return
+        if previous:
+            previous(active_loop, context)
+        else:
+            active_loop.default_exception_handler(context)
+
+    async def cleanup():
+        while True:
+            await asyncio.sleep(900)
+            await run_in_threadpool(JOBS.cleanup, float(settings()["keep_hours"]))
+
+    if os.name == "nt":
+        loop.set_exception_handler(handle_reset)
+    task = asyncio.create_task(cleanup())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        if os.name == "nt":
+            loop.set_exception_handler(previous)
+
+
+app = FastAPI(title="AutoSync API", version="1.0", lifespan=_lifespan,
               description="Is this separate audio file the sound of this video? If yes, how far is it shifted? "
                           "Returns the decision (auto / review / no match), the offset, a calibrated confidence and "
                           "BEFORE / AFTER videos.")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+CUSTOMER_MESSAGES = {
+    "busy": "The service is busy. Please wait a moment and try again.",
+    "too_big": "One of your files is too large. Please choose a smaller file.",
+    "too_long": "One of your files is too long. Please choose a shorter file.",
+    "too_short": "One of your files is too short. Please choose a longer recording.",
+    "file_type": "Please choose a readable video and audio recording in a supported format.",
+    "video_audio": "The video needs an audio track. Choose a video with sound.",
+    "media_check": "Media checking is unavailable. Make sure FFmpeg and FFprobe are installed.",
+    "no_face": "We couldn’t find a face to follow. Please try a video with a clearly visible face.",
+    "expired": "This job is no longer available. Please upload your files again.",
+    "export_busy": "An export is already in progress. Please wait for it to finish.",
+    "export_failed": "Couldn’t export this video as MP4. Try an MP4 source that uses H.264.",
+    "preview_failed": "Couldn’t prepare the preview. Please try again.",
+    "invalid": "Some information is missing or invalid. Check your files or shift and try again.",
+    "failed": "Something went wrong with this video. Please try another file or try again.",
+}
+
+
+def _customer_error(detail: str, status: int = 0) -> str:
+    message = detail.lower()
+    if "media checking is unavailable" in message:
+        return "media_check"
+    if status in (429, 503):
+        return "busy"
+    if "no such job" in message:
+        return "expired"
+    if "video needs an audio track" in message:
+        return "video_audio"
+    if "export is already in progress" in message:
+        return "export_busy"
+    if "export this video" in message or "clip duration could not be read" in message:
+        return "export_failed"
+    if "preview" in message and status in (404, 422):
+        return "preview_failed"
+    if status == 413:
+        return "too_long" if "too long" in message else "too_big"
+    if "too short" in message or "at least 2 s long" in message:
+        return "too_short"
+    if any(marker in message for marker in ("file type", "could not be read", "no video stream", "no audio stream", "empty file")):
+        return "file_type"
+    if re.search(r"no usable face|no faces? (?:found|detected)|^\s*0 face track\(s\)", message):
+        return "no_face"
+    return "failed"
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _page_http_error(request: Request, exc: StarletteHTTPException):
+    if request.query_params.get("view") == "customer" and request.url.path.startswith("/api/"):
+        code = _customer_error(str(exc.detail), exc.status_code)
+        return JSONResponse({"code": code, "message": CUSTOMER_MESSAGES[code]},
+                            status_code=exc.status_code, headers=exc.headers)
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    if request.query_params.get("view") == "customer":
+        return JSONResponse({"code": "invalid", "message": CUSTOMER_MESSAGES["invalid"]}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.exception_handler(Exception)
+async def _unexpected_error(request: Request, _exc: Exception):
+    message = CUSTOMER_MESSAGES["failed"]
+    body = {"code": "failed", "message": message} if request.query_params.get("view") == "customer" else {"detail": message}
+    return JSONResponse(body, status_code=500)
 
 
 def _safe_ext(name: Optional[str], allowed) -> str:
@@ -375,6 +524,14 @@ def window_text(window_ms: float) -> str:
 @app.get("/", response_class=HTMLResponse)
 def page():
     return (STATIC / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/dev", response_class=HTMLResponse, include_in_schema=False)
+def developer_page():
+    if cfg("AUTOSYNC_DEV", "") != "1":
+        raise HTTPException(404, "Not Found")
+    return HTMLResponse((STATIC.parent / "dev.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")
@@ -443,15 +600,20 @@ async def sync(request: Request,
     JOBS.cleanup(float(s["keep_hours"]))
     jid = uuid.uuid4().hex[:12]
     d = Path(s["work"]) / jid
-    (d / "in").mkdir(parents=True, exist_ok=True)
+    customer = request.query_params.get("view") == "customer"
+    durations = {}
     try:
+        (d / "in").mkdir(parents=True, exist_ok=True)
         vpath = d / "in" / ("video" + _safe_ext(video.filename, VIDEO_EXT))
         apath = d / "in" / ("audio" + _safe_ext(audio.filename, AUDIO_EXT))
         await _save(video, vpath, float(s["max_mb"]))
         await _save(audio, apath, float(s["max_mb"]))
-        if probe_state()["upload_checks"]:
-            await run_in_threadpool(check_upload, vpath, "video", lim["max_seconds"])
-            await run_in_threadpool(check_upload, apath, "audio", lim["max_seconds"])
+        probe = probe_state()
+        if probe["upload_checks"]:
+            durations["video"] = await run_in_threadpool(check_upload, vpath, "video", lim["max_seconds"], customer)
+            durations["audio"] = await run_in_threadpool(check_upload, apath, "audio", lim["max_seconds"], customer)
+        elif customer and not probe["ffprobe_found"] and cfg("AUTOSYNC_PROBE", "1").strip().lower() not in ("0", "false", "no", "off"):
+            raise HTTPException(503, "Media checking is unavailable. Make sure FFmpeg and FFprobe are installed.")
     except HTTPException:
         shutil.rmtree(d, ignore_errors=True)
         raise
@@ -460,7 +622,7 @@ async def sync(request: Request,
         raise HTTPException(400, "The uploaded files could not be checked; please try again with other files.")
     job = {"id": jid, "dir": str(d), "video": str(vpath), "audio": str(apath), "use_camera_sound": use_camera_sound,
            "status": "queued", "created": time.time(), "log": [],
-           "names": {"video": video.filename, "audio": audio.filename}}
+           "names": {"video": video.filename, "audio": audio.filename}, "durations": durations}
     if not JOBS.add(job, lim["max_queue"]):                  # filled up while this upload was being checked
         shutil.rmtree(d, ignore_errors=True)
         _queue_full()
@@ -476,14 +638,77 @@ def _job_or_404(jid: str) -> dict:
     return job
 
 
+def _customer_files(job: dict) -> dict:
+    out = Path(job["dir"]) / "out"
+    before = next(iter(sorted(out.glob("1_BEFORE_*.mp4"))), None)
+    after = out / "synced.mp4"
+    if not after.is_file():
+        after = next(iter(sorted(out.glob("2_AFTER_*.mp4"))), None)
+    adjusted = job.get("adjusted")
+    return {"before.mp4": before, "after.mp4": after,
+            "shifted.mp4": out / adjusted["file"] if adjusted else None}
+
+
 @app.get("/api/jobs/{jid}")
-def job_status(jid: str):
-    return _public(_job_or_404(jid))
+def job_status(jid: str, view: str = ""):
+    job = _job_or_404(jid)
+    if view == "customer":
+        status = job["status"]
+        body = {"status": status, "step": job.get("step", 0)}
+        if status == "done":
+            report = job.get("report") or {}
+            if _customer_files(job)["after.mp4"] is not None and report.get("offset_s") is not None:
+                body["shift_ms"] = round(report["offset_s"] * 1000)
+                duration = job.get("durations", {}).get("video")
+                body["max_shift_ms"] = int(min(duration or MAX_SHIFT_S, MAX_SHIFT_S) * 1000)
+                body["names"] = {kind: str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+                                 for kind, name in job.get("names", {}).items()}
+            else:
+                body.update(status="failed", code=_customer_error(str(report.get("reason", ""))))
+        elif status == "failed":
+            lines = [job.get("error") or "", *reversed(job["log"][:])]
+            code = next((code for line in lines if (code := _customer_error(line)) != "failed"), "failed")
+            body["code"] = code
+        if body["status"] == "failed":
+            body["message"] = CUSTOMER_MESSAGES[body["code"]]
+        return body
+    body = _public(job)
+    if view == "developer" and cfg("AUTOSYNC_DEV", "") == "1":
+        body["log"] = job["log"][:]
+    return body
 
 
 @app.get("/api/jobs/{jid}/files/{name}")
-def job_file(jid: str, name: str, download: bool = False):
+def job_file(jid: str, name: str, download: bool = False, view: str = "", render: Optional[str] = None):
     job = _job_or_404(jid)
+    if view == "customer":
+        _done_or_409(job)
+        if name == "preview.mp4":
+            source = _customer_files(job)["after.mp4"]
+            if source is None:
+                raise HTTPException(404, "The video preview is unavailable.")
+            path = Path(job["dir"]) / "in" / "preview-video.mp4"
+            with job.setdefault("_video_lock", threading.Lock()):
+                if not path.is_file():
+                    try:
+                        playback.preview_video(source, path)
+                    except (OSError, RuntimeError, subprocess.SubprocessError):
+                        _discard(path)
+                        raise HTTPException(422, "The video preview could not be prepared. Please try again.")
+        elif name == "original.mp4" and job.get("video"):
+            path = Path(job["video"])
+            return FileResponse(path, headers={"Cache-Control": "no-store"})
+        elif name == "shifted.mp4" and render is not None:
+            if not re.fullmatch(r"[0-9a-f]{32}", render):
+                raise HTTPException(404, "no such file")
+            out = Path(job["dir"]) / "out"
+            path = next(out.glob(f"3_ADJUSTED_by_hand_*_{render}.mp4"), None)
+        else:
+            path = _customer_files(job).get(name)
+        if path is None or not path.is_file():
+            raise HTTPException(404, "no such file")
+        return FileResponse(path, media_type="video/mp4", filename="synced-video.mp4" if download else None,
+                            headers={"Cache-Control": "no-store"})
     # a plain file name only (saved runs are opened through symlinks the server made, so no resolve() check)
     if "/" in name or "\\" in name or name.startswith(".") or "\x00" in name:
         raise HTTPException(404, "no such file")
@@ -499,6 +724,13 @@ def _done_or_409(job: dict):
         raise HTTPException(409, "the job has not finished")
 
 
+def _discard(path: Path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass  # A Windows media stream can keep the file open until the browser releases it.
+
+
 @app.get("/api/jobs/{jid}/audio")
 def job_audio(jid: str):
     """The audio file in a format every browser plays: the page plays it next to the muted video, moved by the
@@ -512,15 +744,17 @@ def job_audio(jid: str):
     with job.setdefault("_audio_lock", threading.Lock()):
         if not dst.is_file():
             try:
-                browser_audio(job["audio"], dst)
-            except RuntimeError:
+                playback.preview_audio(job["audio"], dst)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                _discard(dst)
                 raise HTTPException(422, "this audio file cannot be converted for the preview")
     return FileResponse(dst, media_type="audio/mp4")
 
 
 @app.post("/api/jobs/{jid}/adjust")
 def job_adjust(request: Request, jid: str,
-               offset_s: float = Form(..., description="audio-file time under the first video frame, s")):
+               offset_s: float = Form(..., description="audio-file time under the first video frame, s"),
+               view: str = ""):
     """The user's final touch: render the video with the offset chosen by hand (+/- buttons). Same convention and
     same ffmpeg step as the tool (positive: the audio file started earlier, its start is cut)."""
     _rate_limit(request)
@@ -532,20 +766,41 @@ def job_adjust(request: Request, jid: str,
         raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
     offset_s = round(offset_s, 3)
     out = Path(job["dir"]) / "out"
-    dst = out / f"3_ADJUSTED_by_hand_{offset_s:+.3f}s.mp4"
-    with job.setdefault("_adjust_lock", threading.Lock()):
+    render = uuid.uuid4().hex
+    lock = job.setdefault("_adjust_lock", threading.Lock())
+    if not lock.acquire(blocking=False):
+        raise HTTPException(409, "An export is already in progress. Please wait for it to finish.")
+    try:
+        # Keep serving the current render until the browser has had a chance to switch.
+        current = (job.get("adjusted") or {}).get("file")
         for old in out.glob("3_ADJUSTED_*.mp4"):
-            if old != dst:
-                old.unlink()
+            if old.name != current:
+                _discard(old)
+        pending = out.parent / f".adjusting-{render}.mp4"
         try:
-            shift_and_mux(job["video"], job["audio"], offset_s, dst)
-        except RuntimeError:
-            raise HTTPException(422, "ffmpeg could not make the adjusted video")
-    tool = (job.get("report") or {}).get("offset_s")
-    job["adjusted"] = {"offset_s": offset_s, "tool_offset_s": tool,
-                       "change_s": None if tool is None else round(offset_s - float(tool), 3), "file": dst.name}
-    job["log"].append(f"adjusted by hand: offset {offset_s:+.3f} s -> {dst.name}")
-    return job["adjusted"]
+            durations = job.setdefault("durations", {})
+            for kind in ("video", "audio"):
+                if not durations.get(kind):
+                    info = ffprobe(Path(job[kind])) or {}
+                    durations[kind] = info.get(f"{kind}_duration") or info.get("duration")
+            if not all(durations.values()):
+                raise HTTPException(422, "The clip duration could not be read. Try uploading the files again.")
+            bound = int(min(durations["video"], MAX_SHIFT_S) * 1000) / 1000
+            offset_s = max(-bound, min(bound, offset_s))
+            dst = out / f"3_ADJUSTED_by_hand_{offset_s:+.3f}s_{render}.mp4"
+            playback.export_video(job["video"], job["audio"], offset_s, durations["video"], durations["audio"], pending)
+            pending.replace(dst)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            _discard(pending)
+            raise HTTPException(422, "Couldn’t export this video as MP4. Try an MP4 source that uses H.264.")
+        tool = (job.get("report") or {}).get("offset_s")
+        adjusted = {"offset_s": offset_s, "tool_offset_s": tool,
+                    "change_s": None if tool is None else round(offset_s - float(tool), 3), "file": dst.name}
+        job["adjusted"] = adjusted
+        job["log"].append(f"adjusted by hand: offset {offset_s:+.3f} s -> {dst.name}")
+    finally:
+        lock.release()
+    return {"shift_ms": round(offset_s * 1000), "render": render} if view == "customer" else adjusted
 
 
 FEEDBACK_ANSWERS = ("yes", "no", "unsure")
@@ -601,7 +856,7 @@ def results_list(refresh: bool = False):
 
 @app.post("/api/results/open")
 def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
-    """Open a saved run like a finished job. Its files are linked (not copied) into a job folder; when the run has no
+    """Open a saved run like a finished job. Its files are linked into a job folder when supported; when the run has no
     BEFORE / AFTER videos (e.g. step 18b), they are made from its video and audio file."""
     s = settings()
     d = saved.resolve_run(s["results"], run) if s["results"] else None
@@ -617,7 +872,13 @@ def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
     out.mkdir(parents=True, exist_ok=True)
     for f in sorted(d.iterdir()):
         if f.is_file() and f.suffix in (".mp4", ".json"):
-            os.symlink(f, out / f.name)
+            target = out / f.name
+            try:
+                os.symlink(f, target)
+            except OSError as error:
+                if getattr(error, "winerror", None) != 1314:
+                    raise
+                shutil.copyfile(f, target)
     pick = lambda k: rep.get(k) if isinstance(rep.get(k), str) and Path(rep[k]).is_file() else None  # noqa: E731
     before = next(iter(sorted(d.glob("1_BEFORE_*.mp4"))), None)
     video, audio = pick("video"), pick("audio")
@@ -651,5 +912,6 @@ def job_delete(jid: str):
     job = _job_or_404(jid)
     if job["status"] == "running":
         raise HTTPException(409, "the job is running; delete it when it has finished")
-    JOBS.remove(jid)
+    if JOBS.remove(jid) is None:
+        raise HTTPException(409, "The job is busy. Please wait and try again.")
     return {"deleted": jid}

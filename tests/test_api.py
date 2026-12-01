@@ -2,7 +2,9 @@
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -70,6 +72,45 @@ def test_health_page_and_info(client):
     assert "AutoSync" in c.get("/").text
     i = c.get("/api/info").json()
     assert i["thresholds"]["face_auto"] == 0.846 and i["missing"] == {}
+
+
+def test_customer_status_and_media_exclude_diagnostics(client, monkeypatch):
+    from autosync.serving import app as appmod
+
+    c, _ = client
+    files = {"video": ("video.mp4", b"vid"), "audio": ("audio.wav", b"aud")}
+    reply = c.post("/api/sync?view=customer", files=files)
+    path = f"/api/jobs/{reply.json()['job_id']}"
+    assert wait(c, reply.json()['job_id'])["report"]["confidence"] == 0.93
+    assert c.get(path + "?view=customer").json() == {"status": "done", "step": 5, "shift_ms": 2000,
+                                                   "max_shift_ms": 600000, "names": {"video": "video.mp4", "audio": "audio.wav"}}
+    assert c.get(path + "/files/after.mp4?view=customer").content == b"synced"
+    assert c.get(path + "/files/before.mp4?view=customer").content == b"before"
+    assert c.get(path + "/files/report.json?view=customer").status_code == 404
+
+    def render(_video, _audio, offset, _video_duration, _audio_duration, destination):
+        destination.write_bytes(b"shifted")
+        if offset < 0:
+            raise RuntimeError("renderer diagnostic")
+
+    monkeypatch.setattr(appmod, "ffprobe", lambda _: {"duration": 3.0})
+    monkeypatch.setattr(appmod.playback, "export_video", render)
+    adjusted = c.post(path + "/adjust?view=customer", data={"offset_s": "2.02"}).json()
+    assert adjusted["shift_ms"] == 2020
+    failed = c.post(path + "/adjust?view=customer", data={"offset_s": "-1"})
+    assert failed.status_code == 422 and failed.json()["code"] == "export_failed"
+    assert "renderer diagnostic" not in failed.text
+    assert c.get(path + "/files/shifted.mp4?view=customer").content == b"shifted"
+    assert c.get(path + f"/files/shifted.mp4?view=customer&render={adjusted['render']}").content == b"shifted"
+
+    files["audio"] = ("audio.exe", b"aud")
+    assert c.post("/api/sync?view=customer", files=files).json()["code"] == "file_type"
+    assert "file type" in c.post("/api/sync", files=files).json()["detail"]
+    files["audio"] = ("audio.wav", b"FAIL")
+    jid = c.post("/api/sync?view=customer", files=files).json()["job_id"]
+    assert "2 s long" in wait(c, jid)["error"]
+    failed = c.get(f"/api/jobs/{jid}?view=customer").json()
+    assert failed["status"] == "failed" and failed["code"] == "too_short" and failed["message"]
 
 
 def test_sync_job_end_to_end(client):
@@ -148,21 +189,104 @@ def test_final_touch_adjust_and_preview_audio(client):
     jid = b["job_id"]
     a = c.get(f"/api/jobs/{jid}/audio")
     assert a.status_code == 200 and a.headers["content-type"].startswith("audio/mp4") and len(a.content) > 100
-    r1 = c.post(f"/api/jobs/{jid}/adjust", data={"offset_s": "2.04"})
+    r1 = c.post(f"/api/jobs/{jid}/adjust", data={"offset_s": "1.96"})
     assert r1.status_code == 200, r1.text
     j = r1.json()
-    assert j["file"] == "3_ADJUSTED_by_hand_+2.040s.mp4" and j["tool_offset_s"] == 2.0 and j["change_s"] == 0.04
+    assert j["file"].startswith("3_ADJUSTED_by_hand_+1.960s_") and j["tool_offset_s"] == 2.0 and j["change_s"] == -0.04
     f1 = tmp / "jobs" / jid / "out" / j["file"]
     assert abs(_duration(f1) - 2.0) < 0.15                 # the video's length, the audio cut at its start
     r2 = c.post(f"/api/jobs/{jid}/adjust", data={"offset_s": "-0.3"})
-    assert r2.json()["file"] == "3_ADJUSTED_by_hand_-0.300s.mp4"
+    second = r2.json()["file"]
+    assert second.startswith("3_ADJUSTED_by_hand_-0.300s_")
     files = c.get(f"/api/jobs/{jid}").json()["files"]
-    assert "3_ADJUSTED_by_hand_-0.300s.mp4" in files and j["file"] not in files     # only the latest is kept
+    assert second in files and j["file"] in files  # the player may still need the previous render
     assert c.get(f"/api/jobs/{jid}").json()["adjusted"]["offset_s"] == -0.3
-    assert c.get(f"/api/jobs/{jid}/files/3_ADJUSTED_by_hand_-0.300s.mp4").status_code == 200
+    assert c.get(f"/api/jobs/{jid}/files/{second}").status_code == 200
+    for url in (f"/api/jobs/{jid}/files/{second}", f"/api/jobs/{jid}/audio"):
+        ranged = c.get(url, headers={"Range": "bytes=0-7"})
+        assert ranged.status_code == 206 and ranged.headers["Content-Range"].startswith("bytes 0-7/")
     assert c.post(f"/api/jobs/{jid}/adjust", data={"offset_s": "1e9"}).status_code == 400
     assert c.post(f"/api/jobs/{jid}/adjust", data={"offset_s": "nan"}).status_code in (400, 422)
     assert c.post("/api/jobs/000000000000/adjust", data={"offset_s": "0"}).status_code == 404
+
+
+def test_adjust_while_previous_render_is_open(client, monkeypatch):
+    from autosync.serving import app as appmod
+
+    c, tmp = client
+    reply = c.post("/api/sync", files={"video": ("v.mp4", b"vid"), "audio": ("a.wav", b"aud")})
+    jid = reply.json()["job_id"]
+    wait(c, jid)
+    base = f"/api/jobs/{jid}"
+    monkeypatch.setattr(appmod, "ffprobe", lambda _: {"duration": 2.0})
+    monkeypatch.setattr(appmod.playback, "export_video",
+                        lambda _v, _a, shift, _vd, _ad, dst: dst.write_bytes(str(shift).encode()))
+
+    def adjust(shift):
+        result = c.post(base + "/adjust", data={"offset_s": shift})
+        assert result.status_code == 200
+        return result.json()["file"]
+
+    first = adjust("1")
+    path = tmp / "jobs" / jid / "out" / first
+    unlink = Path.unlink
+    skipped = []
+    with path.open("rb") as playing:
+        def unlink_open_file(candidate, *args, **kwargs):
+            if candidate == path and not playing.closed:
+                skipped.append(candidate)
+                raise PermissionError(13, "simulated Windows sharing violation", str(candidate))
+            return unlink(candidate, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", unlink_open_file)
+        second = adjust("1")
+        assert first != second and not skipped
+        third = adjust("2")  # now the first render is stale and pruning encounters the open handle
+        assert third not in (first, second) and skipped == [path]
+        render = first.rsplit("_", 1)[1].removesuffix(".mp4")
+        assert c.get(base + f"/files/shifted.mp4?view=customer&render={render}").content == playing.read() == b"1.0"
+    clamped = adjust("3")
+    assert not path.exists()
+    assert c.get(base + f"/files/{clamped}").content == b"2.0"
+
+
+def test_concurrent_exports_return_json_conflict(client, monkeypatch):
+    from autosync.serving import app as appmod
+
+    c, _ = client
+    reply = c.post("/api/sync", files={"video": ("v.mp4", b"vid"), "audio": ("a.wav", b"aud")})
+    jid = reply.json()["job_id"]
+    wait(c, jid)
+    url = f"/api/jobs/{jid}/adjust?view=customer"
+    entered, release = Event(), Event()
+
+    def export(_video, _audio, _shift, _vd, _ad, destination):
+        entered.set()
+        assert release.wait(10)
+        destination.write_bytes(b"exported")
+
+    monkeypatch.setattr(appmod, "ffprobe", lambda _: {"duration": 3.0})
+    monkeypatch.setattr(appmod.playback, "export_video", export)
+    with ThreadPoolExecutor() as executor:
+        first = executor.submit(c.post, url, data={"offset_s": "1"})
+        try:
+            assert entered.wait(5)
+            for _ in range(3):
+                repeat = c.post(url, data={"offset_s": "1"})
+                assert repeat.status_code == 409 and repeat.json()["code"] == "export_busy"
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+
+
+def test_customer_rejects_video_without_audio(client, monkeypatch):
+    c, tmp = client
+    video, audio = _real_media(tmp)
+    monkeypatch.setenv("AUTOSYNC_PROBE", "1")
+    result = c.post("/api/sync?view=customer", files={"video": ("silent.mp4", video), "audio": ("a.wav", audio)})
+    assert result.status_code == 400
+    assert result.json() == {"code": "video_audio", "message": "The video needs an audio track. Choose a video with sound."}
+    assert not list((tmp / "jobs").iterdir())
 
 
 def test_info_has_the_decision_rule(client):

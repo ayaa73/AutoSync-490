@@ -1,0 +1,12 @@
+{
+  "model_tag": "m1_mixclean_seed0",
+  "enhance": "none",
+  "conf_file": "confidence_m1_mixclean_seed0_w80.json",
+  "frozen_at_utc": "2026-11-28T15:22:24",
+  "sha256": {
+    "best.pt": "37e786749d5e685a8a0aa5ec5ed151d93e23e2e768805a2ea8340614082f9756",
+    "confidence_m1_mixclean_seed0_w80.json": "d0b391ea7ee86c26b437821f3729f04555bd8b8c7e967fa4422436a362c2d376"
+  },
+  "code_zip": "autosync_code_28Nov_v5.zip",
+  "line_note": "Final line 0.823 = the 95 % rule for the 80 ms window of error. rabab chose it on 28 Nov over the professor's 0.75, which was measured and not adopted."
+}

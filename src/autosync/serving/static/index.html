@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoSync</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1b; --muted:#66655f; --line:#dedcd5; --accent:#2f5d8a;
+          --ok:#2e7d4f; --okbg:#e5f4e4; --warn:#9a6200; --warnbg:#f9eeda; --bad:#a33a3a; --badbg:#fbebeb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --card:#1f1f1d; --ink:#ecebe6; --muted:#a3a29b; --line:#3a3935; --accent:#7fb0e0;
+            --ok:#7ccf9a; --okbg:#1e3326; --warn:#e6b45c; --warnbg:#3a2f1a; --bad:#ef8a8a; --badbg:#3d2222; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px; margin-bottom:16px; }
+  label.file { display:block; margin-bottom:14px; }
+  label.file span { display:block; font-weight:600; margin-bottom:4px; }
+  label.file small { color:var(--muted); font-weight:400; }
+  input[type=file] { width:100%; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 18px; font-size:16px; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  .badge { display:inline-block; white-space:nowrap; padding:4px 12px; border-radius:999px; font-weight:700; }
+  .auto { color:var(--ok); background:var(--okbg); } .review { color:var(--warn); background:var(--warnbg); }
+  .no_match { color:var(--bad); background:var(--badbg); }
+  dl { display:grid; grid-template-columns:max-content 1fr; gap:6px 16px; margin:16px 0 0; }
+  dt { color:var(--muted); } dd { margin:0; font-variant-numeric:tabular-nums; }
+  .videos { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:700px) { .videos { grid-template-columns:1fr; } }
+  video { width:100%; border-radius:8px; background:#000; }
+  .vt { font-weight:600; margin:0 0 6px; } .vt small { color:var(--muted); font-weight:400; display:block; }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; max-height:220px; overflow:auto;
+        font-size:13px; white-space:pre-wrap; margin:12px 0 0; }
+  .err { color:var(--bad); }
+  a { color:var(--accent); }
+  .hidden { display:none; }
+  .tabs { display:flex; gap:8px; margin:0 0 16px; flex-wrap:wrap; }
+  .tabs button { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  .tabs button[aria-selected="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .tw { overflow-x:auto; margin-top:10px; }
+  table.res { border-collapse:collapse; width:100%; font-size:14px; font-variant-numeric:tabular-nums; }
+  table.res th, table.res td { text-align:left; padding:6px 8px; border-top:1px solid var(--line); white-space:nowrap; }
+  table.res th { color:var(--muted); font-weight:600; font-size:13px; }
+  table.res td.wrap { white-space:normal; min-width:180px; }
+  .pass { color:var(--ok); font-weight:700; } .fail { color:var(--bad); font-weight:700; }
+  table.res button { padding:4px 10px; font-size:14px; }
+  h2.sec { font-size:18px; margin:0; }
+  table.rule { border-collapse:collapse; width:100%; margin-top:16px; font-size:15px; }
+  table.rule th, table.rule td { text-align:left; padding:8px 10px; border-top:1px solid var(--line); vertical-align:top; }
+  table.rule th { color:var(--muted); font-weight:600; font-size:13px; }
+  table.rule tr.on td { background:var(--bg); font-weight:600; }
+  table.rule tr.on td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+  .note { color:var(--muted); font-size:14px; margin:8px 0 0; }
+  .nudge { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+  .nudge button { padding:8px 12px; font-size:15px; font-variant-numeric:tabular-nums; }
+  .big { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .editor { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:16px; align-items:start; }
+  @media (max-width:700px) { .editor { grid-template-columns:1fr; } }
+  /* (28 Nov, GUI step) window strip, missing-files box, chosen file, keyboard focus, phone width */
+  .strip { display:flex; flex-wrap:wrap; gap:4px 0; margin:0 0 16px; padding:8px 12px; border:1px solid var(--line);
+           border-radius:8px; background:var(--card); font-size:14px; font-variant-numeric:tabular-nums; }
+  .strip:empty { display:none; }
+  .strip span + span::before { content:"·"; color:var(--muted); margin:0 8px; }
+  .strip b { font-weight:600; }
+  .alert { color:var(--bad); background:var(--badbg); border:1px solid var(--bad); border-radius:8px; padding:12px 14px;
+           margin:0 0 16px; font-weight:600; }
+  .pick { display:block; color:var(--muted); font-size:14px; margin-top:4px; overflow-wrap:anywhere; }
+  .rw { overflow-x:auto; }
+  :focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  button:focus-visible, .tabs button:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+  @media (prefers-color-scheme: dark) {        /* dark text on the light-blue buttons: readable contrast */
+    button:not(.ghost):not([role=tab]), .tabs button[aria-selected="true"] { color:#0d1b29; }
+  }
+  @media (max-width:420px) {
+    main { padding:16px 10px 40px; } h1 { font-size:24px; } .card { padding:14px; }
+    dl { grid-template-columns:1fr; gap:2px; } dd { margin-bottom:8px; overflow-wrap:anywhere; }
+    table.rule { font-size:14px; } table.rule th, table.rule td { padding:6px; }
+    .nudge button { flex:1 1 30%; padding:10px 6px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>AutoSync</h1>
+  <p class="sub">Give a video and a separately recorded audio file. AutoSync decides whether the audio belongs to the
+    video, how far it is shifted, and how sure it is. Clear cases are synced automatically; unsure cases are marked
+    for a person to check.</p>
+  <p class="strip" id="strip" aria-label="window of error and settings"></p>
+  <div class="alert hidden" id="missing_box" role="alert"></div>
+
+  <div class="tabs hidden" id="tabs" role="tablist">
+    <button type="button" role="tab" id="tab_sync" aria-selected="true">Sync a video</button>
+    <button type="button" role="tab" id="tab_saved" aria-selected="false">Saved results (validation)</button>
+  </div>
+
+  <section id="saved" class="card hidden">
+    <div class="row"><h2 class="sec">Saved results</h2><button type="button" class="ghost" id="saved_refresh">Refresh</button>
+      <span id="saved_state" style="color:var(--muted)"></span></div>
+    <p class="note">Runs the notebook already saved (6 cases, known-shift tests, phone tests). Press <b>Open</b> to see a
+      run below like a new result: the decision, the rule, BEFORE / AFTER and the +/- final touch. The saved files are
+      not changed.</p>
+    <div id="saved_body"></div>
+  </section>
+
+  <form id="f" class="card">
+    <label class="file"><span>Video <small>(phone video, screen recording, any common format)</small></span>
+      <input type="file" name="video" id="in_video" required
+        accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm,video/*">
+      <small class="pick" id="video_pick" aria-live="polite"></small></label>
+    <label class="file"><span>Audio file <small>(recorder, laptop, second phone: wav, mp3, m4a, ...)</small></span>
+      <input type="file" name="audio" id="in_audio" required
+        accept=".wav,.mp3,.m4a,.flac,audio/wav,audio/mpeg,audio/mp4,audio/flac,audio/*,video/mp4,video/quicktime,video/webm">
+      <small class="pick" id="audio_pick" aria-live="polite"></small></label>
+    <div class="row" style="margin-bottom:14px">
+      <label><input type="checkbox" name="use_camera_sound" checked> Use the video's own sound if it has one
+        <small style="color:var(--muted)">(untick to judge from the lips only)</small></label>
+    </div>
+    <div class="row"><button id="go" type="submit">Sync</button><span id="info" style="color:var(--muted)"></span></div>
+  </form>
+
+  <section id="progress" class="card hidden">
+    <div class="row"><strong id="state">Uploading…</strong><span id="secs" style="color:var(--muted)"></span></div>
+    <pre id="log"></pre>
+  </section>
+
+  <section id="result" class="card hidden">
+    <div class="row"><span id="badge" class="badge"></span><strong id="headline"></strong></div>
+    <dl>
+      <dt>Same recording?</dt><dd id="r_match"></dd>
+      <dt>Offset</dt><dd id="r_offset"></dd>
+      <dt>Confidence</dt><dd id="r_conf"></dd>
+      <dt>Decided by</dt><dd id="r_method"></dd>
+      <dt>Why</dt><dd id="r_reason"></dd>
+      <dt id="r_truth_t" class="hidden">True offset</dt><dd id="r_truth" class="hidden"></dd>
+    </dl>
+    <div class="rw"><table class="rule" aria-label="decision rule">
+      <thead><tr><th>Answer</th><th>Rule (thresholds fitted on the Calib split)</th><th>This video</th></tr></thead>
+      <tbody>
+        <tr id="rule_auto"><td><span class="badge auto">AUTO</span></td><td id="rule_auto_t"></td><td id="rule_auto_v"></td></tr>
+        <tr id="rule_review"><td><span class="badge review">REVIEW</span></td><td id="rule_review_t"></td><td id="rule_review_v"></td></tr>
+        <tr id="rule_no_match"><td><span class="badge no_match">NO MATCH</span></td><td id="rule_no_match_t"></td><td id="rule_no_match_v"></td></tr>
+      </tbody>
+    </table></div>
+    <p class="note" id="rule_why"></p>
+    <div class="row hidden" id="fb" style="margin-top:12px">Was AutoSync right?
+      <button type="button" class="ghost" data-fb="yes">Right</button>
+      <button type="button" class="ghost" data-fb="no">Wrong</button>
+      <button type="button" class="ghost" data-fb="unsure">Not sure</button>
+      <span class="note" id="fb_state"></span></div>
+  </section>
+
+  <section id="vids" class="card hidden">
+    <div class="videos">
+      <div><p class="vt">BEFORE<small>the audio file laid under the video as given</small></p><video id="v_before" controls preload="metadata"></video></div>
+      <div id="after_box"><p class="vt">AFTER<small id="after_note"></small></p><video id="v_after" controls preload="metadata"></video></div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <a id="dl_synced" class="hidden" href="#">Download the synced video</a>
+      <a id="dl_after" class="hidden" href="#">Download the AFTER video</a>
+      <a id="dl_report" href="#">Download report.json</a>
+      <button id="del" class="ghost" type="button">Delete my files now</button>
+    </div>
+  </section>
+
+  <section id="touch" class="card hidden">
+    <p class="vt">Final touch <small>Move the audio by hand if it is not exactly right. Press play: you hear each change at once.</small></p>
+    <div class="editor">
+      <div><video id="v_touch" muted playsinline controls preload="metadata"></video><audio id="a_touch" preload="auto"></audio></div>
+      <div>
+        <div>Offset now</div>
+        <div class="big" id="t_off"></div>
+        <div class="note" id="t_change"></div>
+        <div class="nudge" role="group" aria-label="move the audio">
+          <button type="button" class="ghost" data-d="-0.5">−0.5 s</button>
+          <button type="button" class="ghost" data-d="-0.04">−1 frame</button>
+          <button type="button" class="ghost" data-d="-0.01">−10 ms</button>
+          <button type="button" class="ghost" data-d="0.01">+10 ms</button>
+          <button type="button" class="ghost" data-d="0.04">+1 frame</button>
+          <button type="button" class="ghost" data-d="0.5">+0.5 s</button>
+        </div>
+        <p class="note">“+” plays the sound earlier (use it when the voice comes after the lips). “−” plays it later
+          (use it when the voice comes before the lips). 1 frame = 40 ms.</p>
+        <p class="note hidden" id="t_tol"></p>
+        <div class="row" style="margin-top:12px">
+          <button id="t_make" type="button">Make this version</button>
+          <button id="t_reset" type="button" class="ghost">Back to AutoSync's answer</button>
+        </div>
+        <p class="note" id="t_status"></p>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let job = null, timer = null, feedbackOn = false, handOff = null, INFO = {}, fails = 0;
+const STATUS = { auto: "Synced automatically", review: "Needs a person to check", no_match: "Not the same recording" };
+const FRAME_MS = 40;                      // one video frame at 25 fps (a fact about the video, not the window of error)
+
+// ---- (28 Nov) the window of error: from the report when it has one, else from api/info. Never hard-coded.
+const isNum = x => typeof x === "number" && Number.isFinite(x);
+const short = (x, d) => Number(x).toFixed(d).replace(/\.?0+$/, "");        // 0.750 -> "0.75"
+function windowMs(r) { return r && isNum(r.window_ms) ? r.window_ms : (isNum(INFO.window_ms) ? INFO.window_ms : null); }
+function frames(ms) { const n = Math.round(ms / FRAME_MS); return `${n} frame${n === 1 ? "" : "s"}`; }
+function winText(ms) { return `${frames(ms)} (${short(ms, 1)} ms)`; }       // "2 frames (80 ms)"
+
+function showInfo(i) {
+  INFO = i || {};
+  const parts = [];
+  if (isNum(INFO.window_ms)) parts.push(["Right answer = within ", `${short(INFO.window_ms, 1)} ms`]);
+  const fa = (INFO.thresholds || {}).face_auto;
+  if (isNum(fa)) parts.push(["automatic when confidence ≥ ", short(fa, 3)]);
+  if (INFO.model) parts.push(["model ", String(INFO.model)]);
+  const dev = { cuda: "GPU", cpu: "CPU" }[String(INFO.device || "").toLowerCase()];
+  if (dev) parts.push(["", dev]);
+  const ids = ["strip_window", "strip_auto", "strip_model", "strip_device"];
+  $("strip").innerHTML = "";
+  parts.forEach(([pre, val], k) => {
+    const sp = el("span"); sp.id = ids[k]; if (pre) sp.appendChild(document.createTextNode(pre));
+    sp.appendChild(el("b", val)); $("strip").appendChild(sp);
+  });
+  if (isNum(INFO.keep_hours)) $("info").textContent = `your files are deleted after ${short(INFO.keep_hours, 1)} h`;
+  const miss = Array.isArray(INFO.missing) ? INFO.missing : Object.keys(INFO.missing || {});
+  $("missing_box").classList.toggle("hidden", !miss.length);
+  $("missing_box").textContent = miss.length ? `The model files are not found: ${miss.join(", ")}. Ask the person who set this up.` : "";
+  $("go").disabled = miss.length > 0;
+  if (INFO.results_enabled) $("tabs").classList.remove("hidden");
+  feedbackOn = !!INFO.feedback_enabled;
+}
+fetch("api/info").then(r => r.json()).then(showInfo).catch(() => {});
+
+// ---- (28 Nov) the chosen file's name and size under each file box
+function size(n) { return n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`; }
+[["in_video", "video_pick"], ["in_audio", "audio_pick"]].forEach(([inp, out]) => $(inp).addEventListener("change", () => {
+  const f = $(inp).files[0]; $(out).textContent = f ? `Chosen: ${f.name} (${size(f.size)})` : "";
+}));
+
+$("f").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const fd = new FormData($("f"));
+  fd.set("use_camera_sound", $("f").use_camera_sound.checked ? "true" : "false");
+  $("go").disabled = true; fails = 0;
+  ["result", "vids", "touch"].forEach(s => $(s).classList.add("hidden"));
+  $("progress").classList.remove("hidden"); $("state").textContent = "Uploading…"; $("log").textContent = ""; $("secs").textContent = "";
+  try {
+    const r = await fetch("api/sync", { method: "POST", body: fd });
+    const b = await r.json();
+    if (!r.ok) throw new Error(b.detail || r.statusText);
+    job = b.job_id; poll();
+  } catch (e) { fail(e.message); }
+});
+
+const CLOSED = "The program was closed. Start it again with run_gui and reload this page.";
+async function poll() {
+  clearTimeout(timer);
+  let r, b;
+  try { r = await fetch(`api/jobs/${job}`); b = await r.json(); }
+  catch (e) {                                  // the server does not answer (closed, or the tunnel dropped)
+    if (++fails >= 3) return fail(CLOSED);
+    $("state").textContent = "The program does not answer, trying again…";
+    timer = setTimeout(poll, 2000); return;
+  }
+  fails = 0;
+  if (!r.ok) return fail(b.detail || r.statusText);
+  $("log").textContent = b.log.join("\n"); $("log").scrollTop = 1e9;
+  if (b.status === "queued") $("state").textContent = `Waiting (place ${b.queue_position || 1} in the queue)…`;
+  if (b.status === "running") $("state").textContent = "Working… (about 1–3 minutes on a GPU, longer on a CPU)";
+  if (b.status === "failed") return fail(b.error || "the tool stopped");
+  if (b.status === "done") return show(b);
+  timer = setTimeout(poll, 2000);
+}
+
+// ", within 2 frames (80 ms): right" / ", more than 2 frames (80 ms): wrong" ("" when the window is not known)
+function verdictText(errFrames, ms) {
+  if (!isNum(ms) || !isNum(errFrames)) return "";
+  return Math.abs(errFrames) * FRAME_MS <= ms + 1e-6 ? `, within ${winText(ms)}: right` : `, more than ${winText(ms)}: wrong`;
+}
+
+function fmt(x, d) { return x === null || x === undefined ? "–" : Number(x).toFixed(d); }
+
+function show(b) {
+  const r = b.report, f = n => `api/jobs/${job}/files/${encodeURIComponent(n)}`;
+  $("go").disabled = !$("missing_box").classList.contains("hidden");
+  $("state").textContent = b.saved_run ? `Saved run: ${b.saved_run.split("/").slice(1).join(" / ")}` : `Done in ${b.seconds} s`;
+  $("badge").className = `badge ${r.status}`; $("badge").textContent = r.status.replace("_", " ").toUpperCase();
+  $("headline").textContent = STATUS[r.status] || r.status;
+  $("r_match").textContent = r.match;
+  $("r_offset").textContent = r.offset_s === null || r.offset_s === undefined ? "–"
+    : `${r.offset_s >= 0 ? "+" : ""}${fmt(r.offset_s, 3)} s  (${r.offset_s >= 0 ? "the audio file starts earlier: AutoSync cuts its start" : "the audio file starts later: AutoSync adds silence before it"})`;
+  const byGcc = (r.method || "").startsWith("audio-to-audio"), th = r.thresholds || {};
+  $("r_conf").textContent = `${fmt(r.confidence, 2)}  (automatic sync needs ${fmt(byGcc ? th.gcc_auto : th.face_auto, 3)} ${byGcc ? "for sound-to-sound" : "for the face model"})`;
+  $("r_method").textContent = r.method || "–";
+  $("r_reason").textContent = r.reason || "";
+  const hasTruth = r.truth_s !== undefined && r.truth_s !== null;
+  ["r_truth_t", "r_truth"].forEach(i => $(i).classList.toggle("hidden", !hasTruth));
+  if (hasTruth) {
+    const e = (r.offset_s === null || r.offset_s === undefined) ? null : (r.offset_s - r.truth_s) * 1000 / FRAME_MS;
+    $("r_truth").textContent = `${r.truth_s >= 0 ? "+" : ""}${fmt(r.truth_s, 3)} s (known for this test)` +
+      (e === null ? "" : `: AutoSync is ${e >= 0 ? "+" : ""}${e.toFixed(1)} frames off` + verdictText(e, windowMs(r)));
+  }
+  showRule(r);
+  handOff = null; $("fb_state").textContent = ""; $("fb").classList.toggle("hidden", !feedbackOn);
+  document.querySelectorAll("#fb button").forEach(x => x.disabled = false);
+  $("result").classList.remove("hidden");
+  const has = n => b.files.includes(n);
+  const before = b.files.find(n => n.startsWith("1_BEFORE_")), after = b.files.find(n => n.startsWith("2_AFTER_"));
+  $("del").classList.toggle("hidden", !!b.saved_run);
+  if (before) {
+    $("v_before").src = f(before);
+    $("after_box").classList.toggle("hidden", !after);
+    if (after) { $("v_after").src = f(after);
+      $("after_note").textContent = r.status === "auto" ? "the audio moved by the found offset (synced)" : "best guess, please check by eye and ear"; }
+    $("dl_synced").classList.toggle("hidden", !has("synced.mp4")); $("dl_synced").href = f("synced.mp4") + "?download=true";
+    $("dl_after").classList.toggle("hidden", !after || has("synced.mp4")); if (after) $("dl_after").href = f(after) + "?download=true";
+    $("dl_report").href = f("report.json") + "?download=true";
+    $("vids").classList.remove("hidden");
+    startTouch(r, before);
+  }
+}
+
+// ---- saved results (rabab, 20 Nov: "the validation on the website, not in Drive")
+function tab(which) {
+  $("tab_sync").setAttribute("aria-selected", which === "sync"); $("tab_saved").setAttribute("aria-selected", which === "saved");
+  $("f").classList.toggle("hidden", which !== "sync");
+  $("saved").classList.toggle("hidden", which !== "saved");
+  if (which === "saved" && !$("saved_body").dataset.loaded) loadSaved(false);
+}
+$("tab_sync").addEventListener("click", () => tab("sync"));
+$("tab_saved").addEventListener("click", () => tab("saved"));
+$("saved_refresh").addEventListener("click", () => loadSaved(true));
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function sgnf(x, d) { return x === null || x === undefined ? "–" : `${x >= 0 ? "+" : ""}${Number(x).toFixed(d)}`; }
+function badge(st) { return st ? el("span", st.replace("_", " ").toUpperCase(), `badge ${st}`) : el("span", "–"); }
+
+function table(cols, rows) {
+  const w = el("div", undefined, "tw"), t = el("table", undefined, "res"), h = el("tr");
+  cols.forEach(c => h.appendChild(el("th", c[0])));
+  const th = el("thead"); th.appendChild(h); t.appendChild(th);
+  const tb = el("tbody");
+  rows.forEach(r => { const tr = el("tr"); cols.forEach(c => { const td = el("td", undefined, c[2] || ""); const v = c[1](r);
+    if (v instanceof Node) td.appendChild(v); else td.textContent = v; tr.appendChild(td); }); tb.appendChild(tr); });
+  t.appendChild(tb); w.appendChild(t); return w;
+}
+
+function openBtn(r) {
+  if (!r.run) return el("span", "–");
+  const b = el("button", "Open"); b.type = "button"; b.className = "ghost";
+  b.addEventListener("click", () => openSaved(r.run, r.truth_s));
+  return b;
+}
+function verdict(p) { return p === null || p === undefined ? el("span", "–") : el("span", p ? "PASS" : "FAIL", p ? "pass" : "fail"); }
+
+async function loadSaved(refresh) {
+  $("saved_state").textContent = "Reading the saved runs (can take a minute on Google Drive)…";
+  try {
+    const r = await fetch("api/results" + (refresh ? "?refresh=true" : "")); const b = await r.json();
+    if (!r.ok) throw new Error(b.detail || r.statusText);
+    const body = $("saved_body"); body.innerHTML = ""; body.dataset.loaded = "1";
+    b.tables.forEach(t => {
+      const box = el("div"); box.style.marginTop = "18px";
+      box.appendChild(el("h3", t.title)); box.lastChild.style.margin = "0";
+      if (t.kind === "six_cases") {
+        box.appendChild(el("p", `Passed ${t.summary.passed} of ${t.summary.total}.` + (t.summary.mode ? ` ${t.summary.mode}.` : ""), "note"));
+        box.appendChild(table([["Case", r => r.case], ["Input", r => r.name, "wrap"], ["Expected", r => r.expected, "wrap"],
+          ["Answer", r => badge(r.status)], ["Offset (s)", r => sgnf(r.offset_s, 3)], ["True (s)", r => sgnf(r.reference_s, 3)],
+          ["Conf.", r => fmt(r.confidence, 2)], ["Result", r => verdict(r.passed)], ["", openBtn]], t.rows));
+      } else {
+        const s = t.summary || {}, pct = x => x === null || x === undefined ? "–" : `${Math.round(100 * x)} %`;
+        const wf = isNum(s.window_frames) ? s.window_frames : (isNum(INFO.window_ms) ? Math.round(INFO.window_ms / FRAME_MS) : null);
+        const within = isNum(s.within_window)
+          ? `Shifted cases within ${winText((wf || 1) * FRAME_MS)}: ${pct(s.within_window)}` +
+            (isNum(s.within_1f) && wf !== 1 ? ` · within 1 frame (40 ms, strict): ${pct(s.within_1f)}` : "")
+          : `Shifted cases within 1 frame: ${pct(s.within_1f)}`;
+        box.appendChild(el("p", `${within} · automatic: ${pct(s.auto)} · ` +
+          `wrong sound not synced: ${pct(s.mismatch_not_auto)} · wrong sound called no match: ${pct(s.mismatch_no_match)}`, "note"));
+        box.appendChild(table([["Clip", r => (r.name || "").slice(0, 28)], ["Case", r => r.case], ["True (s)", r => r.truth_s === null ? "other clip" : sgnf(r.truth_s, 2)],
+          ["Found (s)", r => sgnf(r.offset_s, 3)], ["Error (frames)", r => sgnf(r.err_frames, 1)], ["Answer", r => badge(r.status)],
+          ["Conf.", r => fmt(r.confidence, 2)], ["Result", r => r.case === "mismatch" ? verdict(r.status !== "auto") : verdict(r.passed)], ["", openBtn]], t.rows));
+      }
+      body.appendChild(box);
+    });
+    if (b.runs.length) {
+      const box = el("div"); box.style.marginTop = "18px"; box.appendChild(el("h3", "Other runs")); box.lastChild.style.margin = "0";
+      box.appendChild(table([["Run", r => r.name, "wrap"], ["Answer", r => badge(r.status)], ["Offset (s)", r => sgnf(r.offset_s, 3)],
+        ["Conf.", r => fmt(r.confidence, 2)], ["Decided by", r => r.method || "–", "wrap"], ["", openBtn]], b.runs));
+      body.appendChild(box);
+    }
+    if (!b.tables.length && !b.runs.length) body.appendChild(el("p", "No saved runs yet. Run a test step in the notebook (18, 18b, 18f, 18h), then press Refresh.", "note"));
+    $("saved_state").textContent = "";
+  } catch (e) { $("saved_state").textContent = "Could not read the saved runs: " + e.message; }
+}
+
+async function openSaved(run, truth) {
+  ["result", "vids", "touch"].forEach(s => $(s).classList.add("hidden"));
+  $("progress").classList.remove("hidden"); $("state").textContent = "Opening the saved run…"; $("log").textContent = ""; $("secs").textContent = "";
+  try {
+    const fd = new FormData(); fd.set("run", run); if (truth !== null && truth !== undefined) fd.set("truth_s", String(truth));
+    const r = await fetch("api/results/open", { method: "POST", body: fd }); const b = await r.json();
+    if (!r.ok) throw new Error(b.detail || r.statusText);
+    job = b.job_id; await poll();
+    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (e) { fail(e.message); }
+}
+
+// ---- the decision rule, with this video's numbers (professor, 20 Nov: "based on the threshold")
+function chosenTrack(r) {
+  const m = /track (\d+)/.exec(r.method || ""), T = r.tracks || [];
+  if (m) return T.find(t => String(t.track) === m[1]) || null;
+  return T.length ? T.reduce((a, b) => (b.match_p > a.match_p ? b : a)) : null;
+}
+
+// info.decision_rule: plain sentences from the server ("auto (...): ...", "no_match: ...", "review (...): ...")
+function serverRule(kind) {
+  const s = (INFO.decision_rule || []).find(x => typeof x === "string" && x.toLowerCase().startsWith(kind));
+  return s ? s.replace(/^[a-z_]+(\s*\([^)]*\))?\s*:\s*/i, "").replace(/>=/g, "≥").replace(/<=/g, "≤") : "";
+}
+
+function showRule(r) {
+  const th = r.thresholds || {}, t = chosenTrack(r), g = r.gcc;
+  const own = ["face_auto", "face_match", "face_nomatch", "gcc_auto"].some(k => isNum(th[k]));
+  const fa = fmt(th.face_auto, 3), fm = fmt(th.face_match, 3), fn = fmt(th.face_nomatch, 3), ga = fmt(th.gcc_auto, 3);
+  if (own) {
+    $("rule_auto_t").textContent = `face model: confidence ≥ ${fa}` + (isNum(th.face_match) ? ` and match probability ≥ ${fm}` : "") +
+      (isNum(th.gcc_auto) ? `; or camera sound (GCC-PHAT): confidence ≥ ${ga}` : "");
+    $("rule_review_t").textContent = `everything in between, or two faces (or a face and the camera sound) more than 2 frames apart`;
+    $("rule_no_match_t").textContent = isNum(th.face_nomatch) ? `every face: match probability < ${fn}` : (serverRule("no_match") || "–");
+  } else {                                     // a report without its own thresholds: the server's rule sentences
+    $("rule_auto_t").textContent = serverRule("auto") || "–";
+    $("rule_review_t").textContent = serverRule("review") || "–";
+    $("rule_no_match_t").textContent = serverRule("no_match") || "–";
+  }
+  const face = t ? `face: confidence ${fmt(t.confidence, 3)}, match ${fmt(t.match_p, 3)}` : "no usable face";
+  const cam = g ? `camera sound: confidence ${fmt(g.confidence, 3)}` : (r.camera_sound ? "camera sound not used" : "no camera sound");
+  ["auto", "review", "no_match"].forEach(k => {
+    $("rule_" + k).classList.toggle("on", r.status === k);
+    $("rule_" + k + "_v").textContent = r.status === k ? `${face}; ${cam}` : "";
+  });
+  const ms = windowMs(r);
+  $("rule_why").textContent = `AUTO is set so that 95 % of automatic answers on the Calib split are within ${isNum(ms) ? winText(ms) : "the window of error"}. ` +
+    "NO MATCH is set so that at most 5 % of true pairs fall below it. A REVIEW answer still gives the best guess, " +
+    "which you can correct below.";
+}
+
+// ---- final touch: +/- buttons (professor, 20 Nov). Live preview = muted video + the audio file played at
+// video time + offset (offset = audio-file time under the first video frame, the tool's convention).
+let cur = 0, toolOff = 0, made = null, truthS = null, winNow = null;
+const V = () => $("v_touch"), A = () => $("a_touch");
+
+function startTouch(r, beforeName) {
+  toolOff = (r.offset_s === null || r.offset_s === undefined) ? 0 : Number(r.offset_s);
+  cur = toolOff; made = null; truthS = (r.truth_s === undefined) ? null : r.truth_s;
+  V().src = `api/jobs/${job}/files/${encodeURIComponent(beforeName)}`;
+  A().src = `api/jobs/${job}/audio`;
+  $("t_status").textContent = r.status === "no_match"
+    ? "AutoSync found no match, so the start point is 0 s (the audio as given)." : "";
+  const ms = windowMs(r);
+  $("t_tol").classList.toggle("hidden", !isNum(ms));
+  $("t_tol").textContent = isNum(ms) ? `AutoSync counts an answer as right within ±${short(ms, 1)} ms (${frames(ms)})` : "";
+  winNow = ms;
+  showOff(); $("touch").classList.remove("hidden");
+}
+
+function sgn(x) { return (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(3) + " s"; }
+function showOff() {
+  $("t_off").textContent = sgn(cur);
+  const d = cur - toolOff;
+  $("t_change").textContent = (Math.abs(d) < 5e-4 ? "AutoSync's answer (no change)" : `changed by ${sgn(d)} from AutoSync's ${sgn(toolOff)}`) +
+    (truthS === null ? "" : ` · true offset ${sgn(truthS)}: now ${((cur - truthS) * 1000 / FRAME_MS).toFixed(1)} frames off` +
+      verdictText((cur - truthS) * 1000 / FRAME_MS, winNow));
+}
+
+function follow(force) {
+  const v = V(), a = A(), want = v.currentTime + cur;
+  if (v.paused || v.ended) { a.pause(); return; }
+  if (want < 0 || (a.duration && want >= a.duration)) { a.pause(); if (want < 0) a.currentTime = 0; return; }
+  if (force || a.paused || Math.abs(a.currentTime - want) > 0.08) a.currentTime = want;
+  if (a.paused) a.play().catch(() => {});
+}
+["play", "seeked", "timeupdate"].forEach(e => V().addEventListener(e, () => follow(e !== "timeupdate")));
+["pause", "ended"].forEach(e => V().addEventListener(e, () => A().pause()));
+
+document.querySelectorAll(".nudge button").forEach(b => b.addEventListener("click", () => {
+  cur = Math.round((cur + Number(b.dataset.d)) * 1000) / 1000; showOff(); follow(true);
+  b.focus({ preventScroll: true });            // keep the focus on the button (Safari does not focus on click)
+}));
+$("t_reset").addEventListener("click", () => { cur = toolOff; showOff(); follow(true); });
+
+$("t_make").addEventListener("click", async () => {
+  if (!job) return;
+  $("t_make").disabled = true; $("t_status").textContent = "Making the video…";
+  try {
+    const fd = new FormData(); fd.set("offset_s", String(cur));
+    const r = await fetch(`api/jobs/${job}/adjust`, { method: "POST", body: fd }); const b = await r.json();
+    if (!r.ok) throw new Error(b.detail || r.statusText);
+    const url = `api/jobs/${job}/files/${encodeURIComponent(b.file)}?download=true`;
+    $("t_status").innerHTML = ""; const a = document.createElement("a"); a.href = url; a.textContent = `Download ${b.file}`;
+    $("t_status").appendChild(a); handOff = b.offset_s;
+  } catch (e) { $("t_status").textContent = "Failed: " + e.message; }
+  $("t_make").disabled = false;
+});
+
+// optional feedback (only shown when the server has AUTOSYNC_FEEDBACK_LOG set); sends the hand-made offset if any
+document.querySelectorAll("#fb button").forEach(x => x.addEventListener("click", async () => {
+  if (!job) return;
+  const fd = new FormData(); fd.set("correct", x.dataset.fb); if (handOff !== null) fd.set("offset_s", String(handOff));
+  try {
+    const r = await fetch(`api/jobs/${job}/feedback`, { method: "POST", body: fd }); const b = await r.json();
+    if (!r.ok) throw new Error(b.detail || r.statusText);
+    $("fb_state").textContent = "Thank you!"; document.querySelectorAll("#fb button").forEach(y => y.disabled = true);
+  } catch (e) { $("fb_state").textContent = "Not saved: " + e.message; }
+}));
+
+function fail(msg) {
+  $("go").disabled = !$("missing_box").classList.contains("hidden");
+  $("state").innerHTML = ""; const s = document.createElement("span"); s.className = "err"; s.textContent = "Failed: " + msg; $("state").appendChild(s);
+}
+
+$("del").addEventListener("click", async () => {
+  if (!job) return;
+  await fetch(`api/jobs/${job}`, { method: "DELETE" });
+  ["result", "vids", "progress", "touch"].forEach(s => $(s).classList.add("hidden"));
+  ["v_before", "v_after", "v_touch", "a_touch"].forEach(i => $(i).removeAttribute("src")); job = null;
+});
+</script>
+</body>
+</html>

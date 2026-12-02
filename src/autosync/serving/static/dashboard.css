@@ -169,9 +169,6 @@ a { color: inherit; }
 .strip:empty { display: none; }
 .strip span { background: var(--card); padding: 5px 11px; border-radius: 999px; font-size: .88rem; }
 pre { color: var(--pastel-ink); background: #edf0fc; margin: 12px 0 0; border-radius: 14px; padding: 12px; max-height: 220px; overflow: auto; font-size: .86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.badge.auto { color: var(--pastel-ink); background: var(--green); }
-.badge.review { color: var(--pastel-ink); background: var(--yellow); }
-.badge.no_match { color: var(--pastel-ink); background: var(--pink); }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 16px 0 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

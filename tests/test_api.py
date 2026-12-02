@@ -75,6 +75,16 @@ def test_health_page_and_info(client):
     assert i["thresholds"]["face_auto"] == 0.846 and i["missing"] == {}
 
 
+def test_dashboards_declare_icons_and_customer_assets_omit_diagnostics(client):
+    c, _ = client
+    for page in ("/", "/dev"):
+        assert 'rel="icon" href="data:,"' in c.get(page).text
+    css = c.get("/static/dashboard.css").text
+    assert not any(selector in css for selector in (".badge.auto", ".badge.review", ".badge.no_match"))
+    js = c.get("/static/customer.js").text
+    assert "TimeoutError" not in js and "TypeError" not in js
+
+
 def test_customer_status_and_media_exclude_diagnostics(client, monkeypatch):
     from autosync.serving import app as appmod
 

@@ -22,14 +22,15 @@ function problem(message, code) {
   return Object.assign(new Error(message || genericError), {code});
 }
 
-function readableError(failure) {
-  if (failure.name === "TimeoutError") return "This is taking longer than expected. Please try again.";
-  if (failure instanceof TypeError) return "Couldn’t reach AutoSync. Check that it is running and try again.";
-  return failure.message || genericError;
-}
-
 async function request(url, options, timeout = 25000) {
-  const response = await fetch(url + customer, {...options, signal: AbortSignal.timeout(timeout)});
+  const signal = AbortSignal.timeout(timeout);
+  let response;
+  try {
+    response = await fetch(url + customer, {...options, signal});
+  } catch {
+    throw problem(signal.aborted ? "This is taking longer than expected. Please try again."
+      : "Couldn’t reach AutoSync. Check that it is running and try again.");
+  }
   const body = await response.json().catch(() => null);
   if (!response.ok || !body) throw problem(body?.message, body?.code);
   return body;
@@ -220,7 +221,7 @@ async function analyse(id, shift) {
       else remember();
       id = null;
     }
-    error(readableError(failure), () => id ? analyse(id, shift) : form.requestSubmit());
+    error(failure.message, () => id ? analyse(id, shift) : form.requestSubmit());
   } finally {
     clearInterval(elapsedTimer);
     tick();
@@ -309,7 +310,7 @@ async function exportVideo() {
     link.download = "synced-video.mp4";
     link.click();
   } catch (failure) {
-    error(readableError(failure), exportVideo);
+    error(failure.message, exportVideo);
   } finally {
     exporting = false;
     $("sync").disabled = false;

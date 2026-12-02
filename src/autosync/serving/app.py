@@ -90,6 +90,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from autosync import constants as C
 from autosync.media import MAX_SHIFT_S, shift_and_mux
 from autosync.serving import playback, results as saved
+from autosync.serving.process import media_process
 
 ROOT = Path(__file__).resolve().parents[3]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -310,19 +311,19 @@ class Jobs:
             cmd += ["--enhance", s["enhance"]]
         last = ""                                                # last non-empty line of the tool's output
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                 cwd=str(ROOT), bufsize=1)
-            for line in p.stdout:
-                line = line.rstrip().replace(str(d) + "/", "").replace(str(d), "")   # no server paths
-                if line.split("\r")[-1].strip():
-                    last = line.split("\r")[-1].strip()
-                if line and not line.startswith("\r"):
-                    step = PROGRESS_STEP.match(line)
-                    if step:
-                        job["step"] = max(job.get("step", 0), int(step[1]))
-                    job["log"].append(line[-300:])
-                    del job["log"][:-200]
-            p.wait()
+            with media_process(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               cwd=str(ROOT), bufsize=1) as p:
+                for line in p.stdout:
+                    line = line.rstrip().replace(str(d) + "/", "").replace(str(d), "")   # no server paths
+                    if line.split("\r")[-1].strip():
+                        last = line.split("\r")[-1].strip()
+                    if line and not line.startswith("\r"):
+                        step = PROGRESS_STEP.match(line)
+                        if step:
+                            job["step"] = max(job.get("step", 0), int(step[1]))
+                        job["log"].append(line[-300:])
+                        del job["log"][:-200]
+                p.wait()
             rep = out / "report.json"
             if p.returncode == 0 and rep.is_file():
                 job["report"] = json.loads(rep.read_text())

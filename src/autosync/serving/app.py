@@ -70,6 +70,7 @@ import queue
 import re
 import shutil
 import subprocess
+import wave
 import sys
 import threading
 import time
@@ -737,19 +738,28 @@ def _discard(path: Path):
 
 
 @app.get("/api/jobs/{jid}/audio")
-def job_audio(jid: str):
+def job_audio(jid: str, view: str = "", transcode: bool = False):
     """The audio file in a format every browser plays: the page plays it next to the muted video, moved by the
     offset the person is trying out, so each +/- press is heard at once (nothing is rendered)."""
     job = _job_or_404(jid)
     _done_or_409(job)
     if not job.get("audio"):
         raise HTTPException(404, "this run has no audio file to preview")
+    source = Path(job["audio"])
+    if view == "customer" and not transcode and source.suffix.lower() == ".wav":
+        # PCM WAV already plays in browsers and supports seeking by byte range.
+        try:
+            with wave.open(str(source)) as recording:
+                if recording.getsampwidth() in (1, 2, 3, 4) and recording.getnframes():
+                    return FileResponse(source, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        except (OSError, EOFError, wave.Error):
+            pass
     dst = Path(job["dir"]) / "in" / "preview_audio.m4a"
     dst.parent.mkdir(parents=True, exist_ok=True)
     with job.setdefault("_audio_lock", threading.Lock()):
         if not dst.is_file():
             try:
-                playback.preview_audio(job["audio"], dst)
+                playback.preview_audio(str(source), dst)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 _discard(dst)
                 raise HTTPException(422, "this audio file cannot be converted for the preview")

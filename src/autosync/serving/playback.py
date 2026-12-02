@@ -7,6 +7,7 @@ from autosync.serving.process import run_media
 
 def preview_audio(source: str, destination: Path) -> None:
     run_media(["ffmpeg", "-y", "-v", "error", "-i", source, "-vn", "-c:a", "aac", "-b:a", "128k",
+         "-movflags", "+faststart",
          str(destination)], timeout=90)
 
 

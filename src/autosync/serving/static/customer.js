@@ -6,7 +6,7 @@ const steps = [...$("timeline").children];
 const customer = "?view=customer";
 const sessionKey = "autosync-job";
 const genericError = "Something went wrong with this video. Please try another file or try again.";
-let job, names, audioURL;
+let job, names;
 let initialShift, currentShift, maxShift;
 let started, elapsedTimer, activeStep = 0;
 let analysing = false, exporting = false, waiting = false, frame = 0;
@@ -122,6 +122,14 @@ video.addEventListener("volumechange", () => {
 });
 video.addEventListener("timeupdate", () => follow());
 audio.addEventListener("loadedmetadata", () => follow(true));
+audio.addEventListener("error", () => {
+  if (!audio.dataset.fallback) {
+    $("sound-status").textContent = "Couldn’t load the preview audio. You can still export the video.";
+    return;
+  }
+  audio.src = audio.dataset.fallback;
+  delete audio.dataset.fallback;
+});
 
 function setShift(shift, save = true) {
   const clamped = Math.max(-maxShift, Math.min(maxShift, shift));
@@ -133,28 +141,12 @@ function setShift(shift, save = true) {
   if (save && !analysing) remember(job, currentShift);
 }
 
-async function previewMedia(url, options) {
-  const response = await fetch(url, {...options, signal: AbortSignal.timeout(90000)});
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw problem(body?.message || "Couldn’t prepare the preview. Please try again.", body?.code);
-  }
-  return response;
-}
-
-async function showResult(id, state, shift) {
+function showResult(id, state, shift) {
   const source = file("preview.mp4", id);
-  progress("Preparing your preview…");
-  const [sound] = await Promise.all([
-    previewMedia("/api/jobs/" + id + "/audio" + customer).then(response => response.blob()),
-    previewMedia(source, {headers: {Range: "bytes=0-0"}}).then(response => response.arrayBuffer()),
-  ]);
-
+  const sound = "/api/jobs/" + id + "/audio" + customer;
   video.pause();
   audio.pause();
-  if (audioURL) URL.revokeObjectURL(audioURL);
   waiting = false;
-  audioURL = URL.createObjectURL(sound);
   job = id;
   names = state.names || {};
   initialShift = state.shift_ms;
@@ -164,7 +156,8 @@ async function showResult(id, state, shift) {
 
   $("before").dataset.fallback = file("before.mp4");
   $("before").src = file("original.mp4");
-  audio.src = audioURL;
+  audio.dataset.fallback = sound + "&transcode=true";
+  audio.src = sound;
   audio.playbackRate = video.playbackRate;
   audio.muted = video.muted;
   audio.volume = video.volume;
@@ -208,7 +201,7 @@ async function analyse(id, shift) {
     while (true) {
       const state = await request("/api/jobs/" + id, {cache: "no-store"});
       if (state.status === "done") {
-        await showResult(id, state, shift);
+        showResult(id, state, shift);
         break;
       }
       if (state.status === "failed") throw problem(state.message, "job_failed");

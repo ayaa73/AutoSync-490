@@ -201,6 +201,25 @@ def _duration(path):
     return float(p.stdout.strip())
 
 
+def test_customer_pcm_preview_serves_ranges_without_encoding(client, monkeypatch):
+    from autosync.serving import app as appmod
+
+    c, tmp = client
+    video, audio = _real_media(tmp)
+    reply = c.post("/api/sync", files={"video": ("clip.mp4", video), "audio": ("clip.wav", audio)})
+    jid = reply.json()["job_id"]
+    assert wait(c, jid)["status"] == "done"
+
+    def no_encoding(*args, **kwargs):
+        pytest.fail("customer PCM preview should not require conversion")
+
+    monkeypatch.setattr(appmod.playback, "preview_audio", no_encoding)
+    preview = c.get(f"/api/jobs/{jid}/audio?view=customer", headers={"Range": "bytes=0-11"})
+    assert preview.status_code == 206
+    assert preview.headers["content-type"] == "audio/wav"
+    assert preview.content == audio[:12]
+
+
 def test_final_touch_adjust_and_preview_audio(client):
     """(20 Nov, professor) the +/- buttons: the page previews with /audio and renders with /adjust."""
     c, tmp = client

@@ -51,7 +51,9 @@ def client(tmp_path, monkeypatch):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from autosync.serving import app as appmod
     appmod.JOBS = appmod.Jobs()
-    return TestClient(appmod.app), tmp_path
+    c = TestClient(appmod.app)
+    c.post("/mode", data={"mode": "developer"})
+    return c, tmp_path
 
 
 def wait(c, jid, timeout=30):
@@ -90,6 +92,111 @@ def test_sync_job_end_to_end(client):
     assert c.delete(f"/api/jobs/{b['job_id']}").status_code == 200
     assert c.get(f"/api/jobs/{b['job_id']}").status_code == 404
     assert not (tmp / "jobs" / b["job_id"]).exists()       # uploads really deleted
+
+
+@pytest.fixture()
+def review_job(client, monkeypatch):
+    from autosync.serving import app
+
+    c, tmp = client
+    worker = tmp / "fake_tool.py"
+    worker.write_text(worker.read_text().replace(
+        'rep = {"match": "yes", "status": "auto", "offset_s": 2.0, "confidence": 0.93,',
+        'print("===== AutoSync ====="); print("no camera sound")\n'
+        'rep = {"match": "unsure", "status": "review", "offset_s": 2.9665, "confidence": 0.41,'
+    ).replace("0.846}}", "0.823}}"))
+    job = c.post("/api/sync", files={"video": ("clip.mp4", b"vid"), "audio": ("clip.wav", b"aud")}).json()["job_id"]
+    assert wait(c, job)["status"] == "done"
+    rendered = []
+
+    def render(_video, _audio, shift, dest):
+        rendered.append(shift)
+        dest.write_bytes(f"render {len(rendered)}".encode())
+
+    monkeypatch.setattr(app, "shift_and_mux", render)
+    monkeypatch.setattr(app, "browser_audio", lambda _audio, dest: dest.write_bytes(b"preview audio"))
+    c.cookies.clear()
+    return c, job, rendered
+
+
+STEPS = ("−0.5 s", "−1 frame", "−10 ms", "+10 ms", "+1 frame", "+0.5 s")
+PRIVATE_TERMS = ("confidence", "threshold", "0.823", "±80", "face model", "track", "decided by", "report.json", "decision details")
+
+
+def test_user_output_keeps_editing_and_history_without_diagnostics(review_job):
+    c, job, rendered = review_job
+    path = f"/api/jobs/{job}"
+    html = c.get("/").text
+    assert 'value="user" aria-pressed="true"' in html
+    assert html.index('id="v_after"') < html.index('id="quick_nudge"') < html.index('id="touch"')
+    for label in STEPS:
+        assert html.count(f">{label}</button>") == 2
+    for text in ("Final touch", "Offset now", "Make this version", "Back to AutoSync's answer", "1 frame = 40 ms", "Job history"):
+        assert text in html
+    assert 'id="t_tol"' not in html
+    payload = c.get(path).json()
+    assert payload["can_nudge"] is True
+    assert payload["outcome"]["title"] == "Needs a person to check"
+    assert payload["outcome"]["reason"] == (
+        "We couldn't be sure the audio and video line up, so please review the result before using it."
+    )
+    for url in ("/", "/user", "/static/sync.js", "/api/info", "/health", "/api/jobs", "/api/jobs/active", path):
+        response = c.get(url)
+        assert response.status_code == 200
+        assert not any(token in response.text.lower() for token in PRIVATE_TERMS), url
+    assert payload["edit"] == {"original_s": 2.9665, "current_s": 2.9665}
+    entry, = c.get("/api/jobs").json()
+    assert entry["job_id"] == job and entry["names"]["video"] == "clip.mp4" and entry["status"] == "done"
+    assert entry["created"] and entry["position"] is None
+    assert c.get(f"/?job={job}").status_code == 200
+    assert c.get(f"{path}/files/report.json?view=developer").status_code == 404
+    assert c.get("/dev/assets/diagnostics.js").status_code == 404
+    assert c.get("/openapi.json").status_code == 404
+    assert c.get(f"{path}/audio").content == b"preview audio"
+
+    for index, direction in enumerate(("later-half", "later", "later-small", "earlier-small", "earlier", "earlier-half"), 1):
+        response = c.post(f"{path}/nudge/{direction}")
+        assert response.status_code == 200, response.text
+        updated = response.json()
+        assert set(updated) == set(payload)
+        assert updated["version"] != payload["version"]
+        assert not any(token in response.text.lower() for token in PRIVATE_TERMS)
+        assert c.get(f"{path}/media/after.mp4").content == f"render {index}".encode()
+        download = c.get(f"{path}/media/synced.mp4?download=true")
+        assert download.content == f"render {index}".encode()
+        assert 'filename="synced.mp4"' in download.headers["content-disposition"]
+        payload = updated
+    assert rendered == [2.4665, 2.4265, 2.4165, 2.4265, 2.4665, 2.9665]
+    manual = c.post(f"{path}/adjust", data={"offset_s": "3.0065"})
+    assert manual.status_code == 200 and manual.json()["edit"]["current_s"] == 3.0065
+    assert not any(token in manual.text.lower() for token in PRIVATE_TERMS)
+    assert c.get(f"{path}/media/synced.mp4").content == b"render 7"
+
+
+def test_developer_mode_persists_and_includes_diagnostics_and_nudge_details(review_job):
+    c, job, _ = review_job
+    path = f"/api/jobs/{job}"
+    switched = c.post("/mode", data={"mode": "developer", "job": job}, follow_redirects=False)
+    assert switched.status_code == 303 and switched.headers["location"] == f"/?job={job}"
+    assert "HttpOnly" in switched.headers["set-cookie"]
+    for route in (switched.headers["location"], "/user", "/dev"):
+        html = c.get(route).text
+        assert 'value="developer" aria-pressed="true"' in html and ">DEV</span>" in html
+        assert 'id="t_tol"' in html and "Decision details" in html and "Job history" in html
+        for label in STEPS:
+            assert html.count(f">{label}</button>") == 2
+    raw = c.get(path).json()
+    assert raw["report"]["offset_s"] == 2.9665 and raw["report"]["confidence"] == 0.41
+    assert raw["report"]["method"] == "face model (track 0)"
+    assert {"5/5 deciding", "===== AutoSync =====", "no camera sound"} <= set(raw["full_log"])
+    assert raw["nudge"] == {"step_ms": 40, "total_ms": 0}
+    assert c.get(f"{path}/files/report.json").json()["thresholds"]["face_auto"] == 0.823
+    assert c.post(f"{path}/nudge/earlier").json()["nudge"] == {"step_ms": 40, "total_ms": 40}
+    assert "report" not in c.get(path, headers={"X-AutoSync-Mode": "user"}).json()
+    assert c.get("/dev/assets/diagnostics.js", headers={"X-AutoSync-Mode": "user"}).status_code == 404
+    c.post("/mode", data={"mode": "user"})
+    assert 'value="user" aria-pressed="true"' in c.get("/").text
+    assert "report" not in c.get(path).json()
 
 
 def test_camera_sound_default_and_failure_reported(client):

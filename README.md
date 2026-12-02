@@ -111,16 +111,17 @@ It checks the model files (if one is missing it says which one and where it look
 opens it in the browser and prints `AutoSync is running at http://127.0.0.1:8000  (press Ctrl+C to stop)`. If port
 8000 is busy it takes the next free one and says so. The page is only reachable from this computer (`127.0.0.1`).
 
-**The strip under the title** shows the numbers the server reads from the confidence file: `Right answer = within
-80 ms` (the window of error, 2 frames), `automatic when confidence >= 0.823` (the threshold of the final model file; the page reads it from the confidence file, so it follows the file), the model name and
-CPU / GPU.
+Both modes include the before and after videos, the six nudge controls, Final touch, and Job history.
+Use the controls under AFTER to render a new video, or use Final touch to hear changes as you make them and
+render one with **Make this version**. Select **Developer** in the sidebar for scores, decision details,
+the console log, the JSON report, and model settings. The server remembers the selection in a browser cookie.
 
 **The three answers:**
 - **AUTO**: AutoSync is sure enough; the audio is moved and the synced video is ready to download.
-- **REVIEW**: AutoSync gives its best guess, but a person should check it with the +/- buttons (Final touch).
+- **REVIEW**: AutoSync gives its best guess and asks a person to check the preview.
 - **NO MATCH**: the audio file does not seem to belong to this video; nothing is moved.
 
-**Saved results** tab: start with `--results <folder>` (several: separated by `:`, or `;` on Windows) pointing to
+**Saved results** in Developer tools: start with `--results <folder>` (several: separated by `:`, or `;` on Windows) pointing to
 the folders the notebook saves its tests in (`tool_out`, `wild_out`); the tab then lists those runs with PASS / FAIL.
 
 **On Google Colab**, do not use `run_gui.py`: open the page with the existing notebook step "25" (the tunnel).
@@ -135,14 +136,9 @@ docker build -t autosync .                       # also downloads the pretrained
 docker run -p 8000:8000 -v "$PWD/models:/models:ro" autosync
 ```
 
-Open <http://localhost:8000>, choose a video and the audio file, press **Sync**. The page shows the decision, the
-offset and the confidence, plays the **BEFORE** video (the audio file laid under the video as given) and the **AFTER**
-video (the audio moved by the found offset), and offers the synced video for download. It also shows the decision
-rule with this video's numbers, and a **Final touch** box: the +/- buttons move the audio, you hear the change at
-once, and "Make this version" renders it for download. With `AUTOSYNC_RESULTS` set to the folders the notebook
-saves its tests in (Colab step 25 does this), a **Saved results (validation)** tab lists every saved run (the 6 cases,
-the known-shift tests, phone tests) with PASS / FAIL, and opens any of them with its videos and the +/- buttons. Uploads are deleted after
-6 hours or with "Delete my files now".
+Open <http://localhost:8000>, choose a video and the audio file, and press **Sync**. The page shows the
+result and offers the **BEFORE** and **AFTER** previews and downloads when available. Uploads are deleted
+after 6 hours or with "Delete my files now".
 
 **Sound cleaner (optional, under evaluation, 21-22 Nov, Aya).** `AUTOSYNC_ENHANCE=dfn` (tool: `--enhance dfn`) cleans the
 separate audio with the pretrained DeepFilterNet 3 before SyncNet embeds it (test-time speech enhancement; its own
@@ -154,26 +150,31 @@ of the frozen tool is decided by steps 20e-B/C. Code: `src/autosync/augment/enha
 NVIDIA GPU: `docker build --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124 -t autosync .` and
 `docker run --gpus all ...`.
 
-The API (interactive documentation at <http://localhost:8000/docs>):
+The API publishes the user result by default. In a Developer-mode session, the mode cookie also enables
+the diagnostic API responses, private endpoints, and interactive documentation at <http://localhost:8000/docs>.
 
 ```bash
 curl -F video=@talk.mp4 -F audio=@recorder.wav -F use_camera_sound=true localhost:8000/api/sync   # -> {"job_id": ...}
-curl localhost:8000/api/jobs/<job_id>        # status, progress log, and when done the report (below)
-curl -O localhost:8000/api/jobs/<job_id>/files/synced.mp4
+curl localhost:8000/api/jobs/<job_id>        # status, friendly outcome, available videos
+curl -O localhost:8000/api/jobs/<job_id>/media/synced.mp4
 curl -X DELETE localhost:8000/api/jobs/<job_id>
 ```
 
 | Endpoint | |
 |---|---|
 | `GET /health` | 200 when the model files are present |
-| `GET /api/info` | model name, thresholds, CPU/GPU, upload checks on/off (`checks`), `limits`, `feedback_enabled` |
+| `GET /api/info` | readiness and retention. In developer view, model settings, thresholds, and upload checks |
 | `POST /api/sync` | form: `video`, `audio` (files), `use_camera_sound` (true/false; false = lips only) |
-| `GET /api/jobs/{id}` | `status` queued / running / done / failed, `log`, `report`, `files`; when failed, `error` (the tool's last line, ≤ 300 characters) |
-| `GET /api/jobs/{id}/files/{name}` | `1_BEFORE_*.mp4`, `2_AFTER_*.mp4`, `synced.mp4`, `3_ADJUSTED_*.mp4`, `report.json` |
-| `GET /api/jobs/{id}/audio` | the audio file as .m4a, for the page's live +/- preview |
-| `POST /api/jobs/{id}/adjust` | form: `offset_s` → renders `3_ADJUSTED_by_hand_<offset>s.mp4` (the user's final touch) |
-| `POST /api/jobs/{id}/feedback` | form: `correct` (yes / no / unsure), `offset_s` (optional), `comment` (optional, ≤ 500 characters) → appends one line to `AUTOSYNC_FEEDBACK_LOG`; 404 when it is not set |
+| `GET /api/jobs/{id}` | status, friendly outcome, available videos, and editable timing. Developer mode also includes the full log, report, and raw output files |
+| `GET /api/jobs` | job history for the Job, Status, Created, and Queue position columns |
+| `GET /api/jobs/{id}/media/{name}` | available user videos under neutral names, such as `before.mp4`, `after.mp4`, and `synced.mp4` |
+| `POST /api/jobs/{id}/nudge/{direction}` | apply one of the six fixed steps and render the updated video |
+| `GET /api/jobs/{id}/audio` | preview audio for Final touch |
+| `POST /api/jobs/{id}/adjust` | form: `offset_s` renders the timing selected in Final touch |
 | `DELETE /api/jobs/{id}` | delete the uploads and results now |
+| Developer-only endpoints | Available in a Developer-mode session |
+| `GET /api/jobs/{id}/files/{name}` | `1_BEFORE_*.mp4`, `2_AFTER_*.mp4`, `synced.mp4`, `3_ADJUSTED_*.mp4`, `report.json` |
+| `POST /api/jobs/{id}/feedback` | form: `correct` (yes / no / unsure), `offset_s` (optional), `comment` (optional, ≤ 500 characters) → appends one line to `AUTOSYNC_FEEDBACK_LOG`; 404 when it is not set |
 | `GET /api/results` | saved validation runs as tables (6 cases, known shifts, other runs); only when `AUTOSYNC_RESULTS` is set |
 | `POST /api/results/open` | form: `run` → opens a saved run like a finished job (decision, rule, BEFORE / AFTER, +/- buttons) |
 
@@ -187,7 +188,7 @@ curl -X DELETE localhost:8000/api/jobs/<job_id>
 | 429 | more than `AUTOSYNC_RATE_PER_MIN` POSTs (`/api/sync` + `/adjust`) from one IP in the last 60 s; `Retry-After` says how many seconds to wait |
 | 503 | `AUTOSYNC_MAX_QUEUE` jobs are already waiting (`Retry-After: 60`), or the model files are missing |
 
-Without ffprobe the upload checks are skipped (the job still runs; the tool reports bad files) and `/api/info` says so
+Without ffprobe the upload checks are skipped (the job still runs; the tool reports bad files) and developer `/api/info` says so
 in `checks`. Settings (environment variables, besides the ones in the docstring of `app.py`):
 
 | Variable | Default | |

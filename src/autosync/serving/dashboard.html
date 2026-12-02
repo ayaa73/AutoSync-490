@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title} | AutoSync</title>
+  <link rel="stylesheet" href="/static/theme.css?v={theme_version}">
+  {diagnostic_script}
+  <script src="/static/sync.js?v={sync_version}" defer></script>
+</head>
+<body data-mode="{mode}">
+  <div class="dashboard">
+    <aside class="sidebar" aria-label="AutoSync sidebar">
+      <div class="wordmark">
+        <span class="wordmark-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M3 12h3l3-6 4 12 3-6h5"/></svg>
+        </span>
+        AutoSync
+      </div>
+      <div class="sidebar-general">
+        <p class="sidebar-label" id="general-label">General</p>
+        <div class="sidebar-tabs" id="tabs" {tab_group} aria-labelledby="general-label">
+          <button type="button" id="tab_sync" {sync_tab}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>
+            Sync a video
+          </button>
+          <form id="mode_switch" class="mode-switcher" method="post" action="/mode" aria-label="AutoSync mode">
+            <input type="hidden" name="job" value="">
+            <button type="submit" name="mode" value="user" aria-pressed="{user_pressed}">User</button>
+            <button type="submit" name="mode" value="developer" aria-pressed="{developer_pressed}">Developer</button>
+          </form>
+          {saved_tab}
+        </div>
+      </div>
+    </aside>
+    <main>
+      <header class="page-header">
+        <div class="row"><h1>{title}</h1>{dev_badge}</div>
+        <p>{subtitle}</p>
+      </header>
+{content}
+    </main>
+  </div>
+</body>
+</html>

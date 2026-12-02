@@ -1,0 +1,36 @@
+  <div class="alert hidden" id="missing_box" role="alert"></div>
+
+  <div class="overview user-overview">
+    <form id="f" class="card upload-card hidden">
+      <h2>Upload your files</h2>
+      <label class="file"><span>Video <small>(phone video, screen recording, any common format)</small></span>
+        <input type="file" name="video" id="in_video" required
+          accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm,video/*">
+        <small class="pick" id="video_pick" aria-live="polite"></small></label>
+      <label class="file"><span>Audio file <small>(recorder, laptop, second phone: wav, mp3, m4a, ...)</small></span>
+        <input type="file" name="audio" id="in_audio" required
+          accept=".wav,.mp3,.m4a,.flac,audio/wav,audio/mpeg,audio/mp4,audio/flac,audio/*,video/mp4,video/quicktime,video/webm">
+        <small class="pick" id="audio_pick" aria-live="polite"></small></label>
+      <div class="row camera-option">
+        <label><input type="checkbox" name="use_camera_sound" checked> Use the video's own sound if it has one
+          <small class="muted">(untick to judge from the lips only)</small></label>
+      </div>
+      <div class="row"><button id="go" type="submit">Sync</button><span id="info" class="muted"></span></div>
+      <p id="queue_notice" class="note"></p>
+      <p id="upload_message" class="note" role="status"></p>
+    </form>
+
+  </div>
+
+  <!-- job progress -->
+
+  <section id="result" class="card result-card hidden">
+    <div class="row"><span id="badge" class="badge"></span><strong id="headline"></strong></div>
+    <p class="note" id="friendly_reason"></p>
+  </section>
+
+  <!-- video previews -->
+
+  <!-- final touch -->
+
+  <!-- job history -->

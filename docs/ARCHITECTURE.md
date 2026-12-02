@@ -111,9 +111,10 @@ calibrator is refitted.
 
 ```mermaid
 flowchart LR
-  U[Browser: web page<br/>static/index.html] -- "POST /api/sync (video, audio)" --> API
+  U[Browser: User and Developer pages<br/>serving/index.html and serving/dev.html] -- "POST /api/sync (video, audio)" --> API
   U -- "GET /api/jobs/{id} (poll)" --> API
-  U -- "GET /api/jobs/{id}/audio · POST /api/jobs/{id}/adjust (+/-)" --> API
+  U -- "GET /api/jobs · GET /api/jobs/active · POST /api/jobs/{id}/cancel" --> API
+  U -- "POST /api/jobs/{id}/nudge/{direction} (+/-)" --> API
   subgraph DOCKER["Docker container (Dockerfile)"]
     API[FastAPI app<br/>src/autosync/serving/app.py] --> Q[Job queue, 1 worker]
     Q --> T[scripts/autosync_sync.py<br/>same tool as the notebook]
@@ -123,8 +124,13 @@ flowchart LR
   end
 ```
 
-One job runs at a time (one GPU or CPU). Uploads and results are deleted after 6 hours or with "Delete my files
-now"; nothing is kept outside the job folder (privacy). It runs on a normal computer without a GPU (slower).
+One job runs at a time. The server saves an atomic `job.json` snapshot and an append-only `job.log` in each
+job folder under `AUTOSYNC_WORK`. On restart it restores queued jobs in order and marks previously running
+jobs as interrupted. The browser keeps only the selected job ID and reloads progress from the server.
+Cancellation stops the worker process tree and removes the job's media while retaining its history.
+Completed job folders expire after 6 hours by default and can also be removed with "Delete my files now".
+The sidebar mode cookie controls which job fields and templates the server returns. Both modes use the same
+video aliases and nudge endpoint. The server applies the nudge and renders a new video with the existing media tool.
 
 ## 6. The training pipeline (how the model files were made)
 

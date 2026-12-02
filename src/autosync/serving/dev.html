@@ -1,0 +1,99 @@
+  <div class="alert hidden" id="missing_box" role="alert"></div>
+
+  <div class="overview">
+    <form id="f" class="card upload-card hidden">
+      <h2>Upload your files</h2>
+      <label class="file"><span>Video <small>(phone video, screen recording, any common format)</small></span>
+        <input type="file" name="video" id="in_video" required
+          accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm,video/*">
+        <small class="pick" id="video_pick" aria-live="polite"></small></label>
+      <label class="file"><span>Audio file <small>(recorder, laptop, second phone: wav, mp3, m4a, ...)</small></span>
+        <input type="file" name="audio" id="in_audio" required
+          accept=".wav,.mp3,.m4a,.flac,audio/wav,audio/mpeg,audio/mp4,audio/flac,audio/*,video/mp4,video/quicktime,video/webm">
+        <small class="pick" id="audio_pick" aria-live="polite"></small></label>
+      <div class="row camera-option">
+        <label><input type="checkbox" name="use_camera_sound" checked> Use the video's own sound if it has one
+          <small class="muted">(untick to judge from the lips only)</small></label>
+      </div>
+      <div class="row"><button id="go" type="submit">Sync</button><span id="info" class="muted"></span></div>
+      <p id="queue_notice" class="note"></p>
+      <p id="upload_message" class="note" role="status"></p>
+    </form>
+
+    <section class="card settings-card" aria-label="Sync settings">
+      <span class="card-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M3 12h4l3-6 4 12 3-6h4"/></svg>
+      </span>
+      <h2>Sync settings</h2>
+      <p class="strip" id="strip" aria-label="window of error and settings"></p>
+      <dl class="runtime">
+        <dt>Device</dt><dd id="runtime_device"></dd>
+        <dt>Model file</dt><dd id="model_path"></dd>
+        <dt>Confidence file</dt><dd id="confidence_path"></dd>
+        <dt>Automatic threshold</dt><dd id="runtime_threshold"></dd>
+      </dl>
+    </section>
+  </div>
+
+  <section id="saved" class="card saved-card hidden">
+    <div class="row"><h2 class="sec">Saved results</h2><button type="button" class="ghost" id="saved_refresh">Refresh</button>
+      <span id="saved_state" class="muted"></span></div>
+    <p class="note">Runs the notebook already saved (6 cases, known-shift tests, phone tests). Press <b>Open</b> to see a
+      run below like a new result: the decision, the rule, BEFORE / AFTER and the +/- final touch. The saved files are
+      not changed.</p>
+    <div id="saved_body"></div>
+  </section>
+
+  <!-- job progress -->
+
+  <section id="result" class="card result-card hidden" aria-label="Sync decision" aria-live="polite">
+    <div class="row"><span id="badge" class="badge"></span><strong id="headline"></strong></div>
+    <p class="note" id="friendly_reason"></p>
+    <dl>
+      <dt>Same recording?</dt><dd id="r_match"></dd>
+      <dt>Offset</dt><dd id="r_offset"><strong class="metric"></strong><span></span></dd>
+      <dt>Confidence</dt><dd id="r_conf"><strong class="metric"></strong><span></span></dd>
+      <dt>Decided by</dt><dd id="r_method"></dd>
+      <dt>Why</dt><dd id="r_reason"></dd>
+      <dt id="r_truth_t" class="hidden">True offset</dt><dd id="r_truth" class="hidden"></dd>
+    </dl>
+    <details>
+      <summary>Decision details</summary>
+    <div class="rw" tabindex="0" role="region" aria-label="Decision rule table"><table class="rule" aria-label="decision rule">
+      <thead><tr><th>Answer</th><th>Rule (thresholds fitted on the Calib split)</th><th>This video</th></tr></thead>
+      <tbody>
+        <tr id="rule_auto"><td><span class="badge auto">AUTO</span></td><td id="rule_auto_t"></td><td id="rule_auto_v"></td></tr>
+        <tr id="rule_review"><td><span class="badge review">REVIEW</span></td><td id="rule_review_t"></td><td id="rule_review_v"></td></tr>
+        <tr id="rule_no_match"><td><span class="badge no_match">NO MATCH</span></td><td id="rule_no_match_t"></td><td id="rule_no_match_v"></td></tr>
+      </tbody>
+    </table></div>
+    <p class="note" id="rule_why"></p>
+    </details>
+    <div class="row hidden" id="fb">Was AutoSync right?
+      <button type="button" class="ghost" data-fb="yes">Right</button>
+      <button type="button" class="ghost" data-fb="no">Wrong</button>
+      <button type="button" class="ghost" data-fb="unsure">Not sure</button>
+      <span class="note" id="fb_state"></span></div>
+  </section>
+
+  <!-- video previews -->
+
+  <!-- final touch -->
+
+  <section id="diagnostics" class="card timing-card hidden" aria-label="Prediction details">
+    <h2>Prediction details</h2>
+    <p id="raw_prediction"></p>
+    <div id="candidate_scores"></div>
+    <details>
+      <summary>JSON result</summary>
+      <div class="row"><button id="copy_result" class="ghost" type="button">Copy JSON</button>
+        <span id="copy_state" role="status"></span></div>
+      <pre id="raw_result" tabindex="0"></pre>
+    </details>
+    <details id="output_files">
+      <summary>Job output files</summary>
+      <ul id="job_files"></ul>
+    </details>
+  </section>
+
+  <!-- job history -->

@@ -21,26 +21,42 @@ from test_api import FAKE_TOOL, client, wait  # noqa: E402,F401  (client is a py
 
 REPO = Path(__file__).resolve().parents[1]
 RUN_GUI = REPO / "scripts" / "run_gui.py"
-PAGE = REPO / "src" / "autosync" / "serving" / "static" / "index.html"
+GUI_SCRIPT = REPO / "src" / "autosync" / "serving" / "static" / "sync.js"
 
 
 # ---- 1. the page ----------------------------------------------------------------------------------------------------
 
-def test_page_has_the_strip_and_no_hard_coded_window(client):
+def test_gui_modes_share_the_theme(client):
     c, _ = client
+    theme_urls = set()
+    for mode in ("user", "developer"):
+        assert c.post("/mode", data={"mode": mode}).status_code == 200
+        response = c.get("/")
+        assert response.status_code == 200
+        theme_link = re.search(r'href="(/static/theme\.css\?v=[0-9a-f]{12})"', response.text)
+        assert theme_link
+        theme_urls.add(theme_link.group(1))
+        assert re.search(r'src="/static/sync\.js\?v=[0-9a-f]{12}"', response.text)
+        assert f'value="{mode}" aria-pressed="true"' in response.text
+        assert ('class="badge dev-badge"' in response.text) == (mode == "developer")
+    assert len(theme_urls) == 1
+    theme = c.get(theme_urls.pop())
+    assert theme.status_code == 200
+    assert theme.headers["content-type"].startswith("text/css")
+
+
+def test_user_page_keeps_upload_progress_and_preview(client):
+    c, _ = client
+    c.post("/mode", data={"mode": "user"})
     html = c.get("/").text
     assert "within 1 frame (40 ms)" not in html            # the window now comes from api/info / the report
     assert "within 1 frame (right)" not in html and "Calib split are within 1 frame" not in html
-    for i in ('id="strip"', 'id="missing_box"', 'id="t_tol"', 'id="video_pick"', 'id="audio_pick"'):
-        assert i in html, i
-    for i in ("strip_window", "strip_auto", "strip_model", "strip_device"):   # filled by the script from api/info
+    for i in ('id="missing_box"', 'id="video_pick"', 'id="audio_pick"', 'id="friendly_reason"'):
         assert i in html, i
     for ext in (".mp4", ".mov", ".mkv", ".webm", ".wav", ".mp3", ".m4a", ".flac"):
         assert ext in html, ext
-    # every element the old page had is still there (+/- buttons, delete, feedback, saved results tab)
-    for i in ("go", "del", "fb", "tab_saved", "saved_body", "t_make", "t_reset", "v_before", "v_after", "rule_why", "r_truth"):
+    for i in ("go", "del", "v_before", "v_after", "job_steps", "quick_nudge", "touch", "job_history", "dl_synced"):
         assert f'id="{i}"' in html, i
-    assert html.count('data-d="') == 6
     assert "http://" not in html.replace("http://www.w3.org", "") and "https://" not in html   # works offline
 
 
@@ -55,13 +71,11 @@ def test_info_window_80_with_tol_frames_2_and_40_without(client):
     assert c.get("/api/info").json()["window_ms"] == 40
 
 
-def test_page_script_passes_a_syntax_check(tmp_path):
+def test_page_script_passes_a_syntax_check():
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    js = re.search(r"<script>(.*)</script>", PAGE.read_text(encoding="utf-8"), re.S).group(1)
-    (tmp_path / "page.js").write_text(js, encoding="utf-8")
-    p = subprocess.run([node, "--check", str(tmp_path / "page.js")], capture_output=True, text=True)
+    p = subprocess.run([node, "--check", str(GUI_SCRIPT)], capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
 
 
@@ -185,10 +199,10 @@ def _start(args, env):
     raise AssertionError("run_gui.py did not start:\n" + "".join(lines))
 
 
-def _get(url):
+def _get(url, timeout=5):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(url, timeout=5) as r:
+        with opener.open(url, timeout=timeout) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -203,11 +217,9 @@ def test_run_gui_really_starts_and_answers(tmp_path):
         st, body = _get(url + "/health")
         assert st == 200 and json.loads(body)["ok"] is True
         st, body = _get(url + "/api/info")
-        info = json.loads(body)
-        assert info["window_ms"] == 80 and info["thresholds"]["face_auto"] == 0.75 and info["missing"] == {}
-        assert info["model"] == "fake_w80"                     # from confidence_fake_w80.json
+        assert st == 200 and json.loads(body)["ready"] is True
         st, body = _get(url + "/")
-        assert st == 200 and b'id="strip"' in body
+        assert st == 200 and b'id="friendly_reason"' in body
     finally:
         proc.terminate()
         out = proc.communicate(timeout=20)[0]
@@ -261,6 +273,7 @@ def test_page_in_a_browser_shows_the_80_ms_window(tmp_path):
             pg = b.new_page()
             errors = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
+            assert pg.request.post(url + "/mode", form={"mode": "developer"}).ok
             pg.goto(url + "/")
             pg.wait_for_selector("#strip_window")
             strip = pg.inner_text("#strip")
@@ -273,6 +286,7 @@ def test_page_in_a_browser_shows_the_80_ms_window(tmp_path):
             assert "v.mp4" in pg.inner_text("#video_pick") and "KB" in pg.inner_text("#video_pick")
             pg.click("#go")
             pg.wait_for_selector("#result:not(.hidden)", timeout=30000)
+            pg.get_by_text("Decision details", exact=True).click()
             assert "within 2 frames (80 ms)" in pg.inner_text("#rule_why")
             assert pg.inner_text("#t_tol") == "AutoSync counts an answer as right within ±80 ms (2 frames)"
             # the +/- buttons keep the focus after a click
@@ -304,8 +318,8 @@ def test_page_says_when_model_files_are_missing_and_when_the_program_closed(tmp_
             except Exception as e:  # noqa: BLE001
                 pytest.skip(f"no Chromium: {e}")
             pg = b.new_page()
-            pg.goto(url + "/")
-            pg.wait_for_selector("#strip_window")
+            page_html = pg.goto(url + "/").text()
+            pg.wait_for_selector("#f:not(.hidden)")
             assert pg.is_hidden("#missing_box") and pg.is_enabled("#go")
             (tmp_path / "v.mp4").write_bytes(b"vid")
             (tmp_path / "a.wav").write_bytes(b"aud")
@@ -321,14 +335,14 @@ def test_page_says_when_model_files_are_missing_and_when_the_program_closed(tmp_
                                                "reload this page.")
             # the missing-files box: same page, with api/info answering that a file is missing
             pg.route("**/api/info", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(
-                {"window_ms": 80, "thresholds": {"face_auto": 0.75}, "missing": {"trained head (AUTOSYNC_CKPT)": "/x"}})))
-            pg.route("**/", lambda r: r.fulfill(status=200, content_type="text/html", body=PAGE.read_text(encoding="utf-8")))
+                {"ready": False})))
+            # Reuse the script and page after the launcher stops.
+            pg.route("**/static/sync.js?*", lambda r: r.fulfill(path=str(GUI_SCRIPT), content_type="text/javascript"))
+            pg.route("**/", lambda r: r.fulfill(status=200, content_type="text/html", body=page_html))
             pg.goto(url + "/")
             pg.wait_for_selector("#missing_box:not(.hidden)")
-            assert pg.inner_text("#missing_box") == ("The model files are not found: trained head (AUTOSYNC_CKPT). "
-                                                     "Ask the person who set this up.")
+            assert pg.inner_text("#missing_box") == "Sync is unavailable. Ask the person who set up AutoSync for help."
             assert pg.is_disabled("#go")
-            assert "model" not in pg.inner_text("#strip") and "undefined" not in pg.inner_text("#strip")
             b.close()
     finally:
         if proc.poll() is None:

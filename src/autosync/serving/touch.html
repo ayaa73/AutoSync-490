@@ -1,0 +1,22 @@
+  <section id="touch" class="card timing-card hidden" aria-label="Timing adjustment">
+    <p class="vt">Final touch <small>Move the audio by hand if it is not exactly right. Press play: you hear each change at once.</small></p>
+    <div class="editor">
+      <div><video id="v_touch" muted playsinline controls preload="metadata"></video><audio id="a_touch" preload="auto"></audio></div>
+      <div>
+        <div>Offset now</div>
+        <div class="big" id="t_off"></div>
+        <div class="note" id="t_change"></div>
+        <div class="nudge" role="group" aria-label="move the audio">
+          <!-- nudge buttons -->
+        </div>
+        <p class="note">“+” plays the sound earlier (use it when the voice comes after the lips). “−” plays it later
+          (use it when the voice comes before the lips). 1 frame = 40 ms.</p>
+        <!-- verification note -->
+        <div class="row adjust-actions">
+          <button id="t_make" type="button">Make this version</button>
+          <button id="t_reset" type="button" class="ghost">Back to AutoSync's answer</button>
+        </div>
+        <p class="note" id="t_status"></p>
+      </div>
+    </div>
+  </section>

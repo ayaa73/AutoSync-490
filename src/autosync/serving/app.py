@@ -6,19 +6,24 @@ API, the Colab step 18 and the reported tests all use one code path. Layers: dat
 src/autosync and scripts/, evaluation in scripts/evaluate.py, serving here.
 
 Endpoints
-  GET  /                      the web page (upload a video + an audio file, watch BEFORE / AFTER, download)
+  GET  /                      the browser's remembered AutoSync mode, initially User
+  GET  /user                  user dashboard (upload, preview, and download)
+  POST /mode                  choose User or Developer mode for this browser
   GET  /health                200 when the model files are present ({"ok": true, ...})
-  GET  /api/info              model files, thresholds, window of error (window_ms: 80 from 28 Nov), device, upload checks
-                              (ffprobe found?), limits, feedback on/off
+  GET  /api/info              readiness and retention. Developer view adds model settings, paths and thresholds.
   POST /api/sync              form fields: video (file), audio (file), use_camera_sound (true/false) -> {"job_id"}
                               Checked BEFORE the job is queued, each error is {"detail": "<one plain sentence>"}:
                               400 a file cannot be read, has no video / no audio stream, or is shorter than
                               MIN_OVERLAP_S (2 s); 413 a file is longer than AUTOSYNC_MAX_SECONDS; 503 + Retry-After
                               when AUTOSYNC_MAX_QUEUE jobs are already waiting; 429 + Retry-After over the rate limit.
                               (the probe checks need ffprobe; without it they are skipped and /api/info says so)
-  GET  /api/jobs/{id}         {"status": queued|running|done|failed, "log": [...], "report": {...}, "files": [...],
-                               "error": last non-empty line of the tool's output (<= 300 characters) when failed}
-  GET  /api/jobs/{id}/files/{name}   download one output video (1_BEFORE_*, 2_AFTER_*, synced.mp4, 3_ADJUSTED_*)
+  GET  /api/jobs/{id}         status, friendly outcome and available media. Developer view adds full diagnostics.
+  GET  /api/jobs              recent job summaries, newest first
+  GET  /api/jobs/active       running job summary (or null) and the queued job summaries in start order
+  POST /api/jobs/{id}/cancel  stop a queued or running sync, remove its media and keep its history
+  GET  /api/jobs/{id}/media/{name}   available previews and downloads under neutral names
+  POST /api/jobs/{id}/nudge/{direction}   render the next version using a fixed timing step
+  GET  /api/jobs/{id}/files/{name}   developer: download one output video (1_BEFORE_*, 2_AFTER_*, synced.mp4, 3_ADJUSTED_*)
                               or report.json
   GET  /api/jobs/{id}/audio   the audio file as AAC (.m4a), for the page's live +/- preview
   POST /api/jobs/{id}/adjust  form field offset_s -> writes 3_ADJUSTED_by_hand_<offset>s.mp4 (the user's final touch:
@@ -35,7 +40,8 @@ Endpoints
                               BEFORE / AFTER, +/- final touch). The saved folder is only read, never changed.
 
 Privacy: uploads and results are deleted after AUTOSYNC_KEEP_HOURS (default 6 h) or on DELETE; nothing is logged
-outside the job folder. One job runs at a time (one GPU / CPU); others wait in a queue. The rate limiter keeps client
+outside the job folder. Job metadata and logs remain until the same retention limit. One job runs at a time
+(one GPU / CPU); others wait in a queue. The rate limiter keeps client
 IP addresses in memory only (never written to a file); the feedback log has no IP, no file names and no media.
 
 Configuration (environment variables)
@@ -63,20 +69,24 @@ import collections
 import json
 import math
 import os
-import queue
+import logging
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Dict, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool     # (FastAPI's own dependency) ffprobe off the event loop
 
 from autosync import constants as C
@@ -84,13 +94,20 @@ from autosync.media import MAX_SHIFT_S, browser_audio, shift_and_mux
 from autosync.serving import results as saved
 
 ROOT = Path(__file__).resolve().parents[3]
-STATIC = Path(__file__).resolve().parent / "static"
+GUI = Path(__file__).resolve().parent
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".mpg", ".mpeg", ".3gp"}
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mov", ".webm", ".amr"}
 
 
 def cfg(name: str, default: str) -> str:
     return os.environ.get(name, default)
+
+
+MODE_COOKIE = "autosync_mode"
+
+
+def _developer(request: Request) -> bool:
+    return request.cookies.get(MODE_COOKIE) == "developer" and request.headers.get("X-AutoSync-Mode") != "user"
 
 
 def settings() -> Dict[str, str]:
@@ -209,67 +226,228 @@ def missing_files(s: Dict[str, str]):
     return {k: v for k, v in need.items() if not Path(v).is_file()}
 
 
+ACTIVE_STATUSES = {"queued", "running"}
+JOB_ID = re.compile(r"[0-9a-f]{12}")
+STEP_LINE = re.compile(r"^\s*(\d+)/(\d+)\s+(.+)")
+LOGGER = logging.getLogger(__name__)
+
+
+def _stop_tree(process: subprocess.Popen):
+    if os.name == "nt":
+        if process.poll() is None:
+            stop = subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=10
+            )
+            if stop.returncode and process.poll() is None:
+                raise OSError("Windows could not stop the sync process tree")
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait(timeout=10)
+
+
 class Jobs:
-    """In-memory job table + one worker thread (jobs run one after another). It also holds the rate limiter, so all
-    in-memory server state lives (and is reset) in one place."""
+    """One FIFO worker, with atomic job snapshots and a separate append-only log per job."""
 
     def __init__(self):
         self.jobs: Dict[str, dict] = {}
-        self.lock = threading.Lock()
-        self.q: "queue.Queue[str]" = queue.Queue()
+        self.lock = threading.RLock()
+        self.pending: collections.deque[str] = collections.deque()
         self.worker: Optional[threading.Thread] = None
+        self.processes: dict[str, subprocess.Popen] = {}
+        self.closing = False
         self.rate = RateLimiter(60.0)
         self.feedback_lock = threading.Lock()
 
-    def start(self):
-        if self.worker is None or not self.worker.is_alive():
+    def restore(self, work: Path):
+        with self.lock:
+            self.closing = False
+            for path in sorted(work.glob("*/job.json")):
+                jid = path.parent.name
+                if not JOB_ID.fullmatch(jid) or jid in self.jobs:
+                    continue
+                try:
+                    job = json.loads(path.read_text(encoding="utf-8"))
+                    if job["id"] != jid or job["status"] not in ACTIVE_STATUSES | {
+                        "done", "failed", "cancelled", "interrupted"
+                    }:
+                        continue
+                    job["dir"] = str(path.parent)
+                    log = path.with_name("job.log")
+                    job["log"] = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+                    if job["log"] and job["status"] == "running":
+                        job["last_log_at"] = log.stat().st_mtime
+                    if job["status"] == "running":
+                        self._finish(job, "interrupted", "AutoSync stopped before this job finished.")
+                        self._discard_media(job)
+                    elif job["status"] == "cancelled":
+                        self._discard_media(job)
+                    self.jobs[jid] = job
+                except (OSError, TypeError, ValueError, KeyError):
+                    LOGGER.warning("Could not restore AutoSync job %s", jid, exc_info=True)
+            self.pending = collections.deque(
+                job["id"] for job in sorted(self.jobs.values(), key=lambda job: job["created"])
+                if job["status"] == "queued"
+            )
+            self.cleanup(float(settings()["keep_hours"]))
+            self._start_locked()
+
+    def _save(self, job: dict):
+        path = Path(job["dir"]) / "job.json"
+        tmp = path.with_suffix(".tmp")
+        data = {key: value for key, value in job.items() if key != "log" and not key.startswith("_")}
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+
+    def _write_log(self, job: dict, line: str):
+        with (Path(job["dir"]) / "job.log").open("a", encoding="utf-8") as log:
+            log.write(line + "\n")
+        job["log"].append(line)
+        job["last_log_at"] = time.time()
+
+    def _record_output(self, job: dict, line: str):
+        self._write_log(job, line)
+        match = STEP_LINE.match(line)
+        if match:
+            number, total, label = match.groups()
+            step = {"number": int(number), "total": int(total), "text": label,
+                    "started": job["last_log_at"], "finished": None}
+            if job["steps"]:
+                job["steps"][-1]["finished"] = step["started"]
+            job["steps"].append(step)
+            self._save(job)
+
+    def _finish(self, job: dict, status: str, error: Optional[str] = None):
+        now = time.time()
+        job.update(status=status, finished=now, error=error)
+        if job.get("started") is not None:
+            job["seconds"] = round(now - job["started"], 1)
+        if job.get("steps"):
+            job["steps"][-1]["finished"] = now
+        try:
+            self._save(job)
+        except OSError:
+            LOGGER.exception("Could not save terminal state for AutoSync job %s", job["id"])
+
+    def _discard_media(self, job: dict):
+        for name in ("in", "out", "temp"):
+            folder = Path(job["dir"]) / name
+            for attempt in range(3):
+                try:
+                    shutil.rmtree(folder)
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    if attempt == 2:
+                        LOGGER.warning("Could not remove %s for AutoSync job %s", name, job["id"], exc_info=True)
+                    else:
+                        time.sleep(0.1)
+
+    def _start_locked(self):
+        if self.pending and not self.closing and self.worker is None:
             self.worker = threading.Thread(target=self._loop, daemon=True)
             self.worker.start()
 
     def waiting(self) -> int:
         with self.lock:
-            return sum(1 for j in self.jobs.values() if j["status"] == "queued")
+            return len(self.pending)
 
     def add(self, job: dict, max_queue: int = 0) -> bool:
-        """Queue the job; False (not queued) when max_queue > 0 jobs are already waiting."""
         with self.lock:
-            if max_queue > 0 and sum(1 for j in self.jobs.values() if j["status"] == "queued") >= max_queue:
+            if self.closing or (max_queue > 0 and len(self.pending) >= max_queue):
                 return False
+            self._save(job)
             self.jobs[job["id"]] = job
-        self.q.put(job["id"])
-        self.start()
-        return True
+            self.pending.append(job["id"])
+            self._start_locked()
+            return True
+
+    def add_saved(self, job: dict, log: list[str]):
+        with self.lock:
+            for line in log:
+                self._write_log(job, line)
+            self._save(job)
+            self.jobs[job["id"]] = job
 
     def get(self, jid: str) -> Optional[dict]:
         with self.lock:
             return self.jobs.get(jid)
 
-    def remove(self, jid: str):
+    def remove(self, jid: str) -> bool:
         with self.lock:
-            job = self.jobs.pop(jid, None)
-        if job:
+            job = self.jobs.get(jid)
+            if not job:
+                return True
+            if job["status"] == "running":
+                return False
+            if jid in self.pending:
+                self.pending.remove(jid)
+            self.jobs.pop(jid)
             shutil.rmtree(job["dir"], ignore_errors=True)
-        return job
+            return True
 
     def cleanup(self, keep_hours: float):
-        now = time.time()
+        cutoff = time.time() - keep_hours * 3600
         with self.lock:
-            old = [j for j, job in self.jobs.items()
-                   if job["status"] in ("done", "failed") and now - job["created"] > keep_hours * 3600]
-        for j in old:
-            self.remove(j)
+            old = [jid for jid, job in self.jobs.items() if job["status"] not in ACTIVE_STATUSES
+                   and (job.get("finished") or job["created"]) < cutoff]
+            for jid in old:
+                self.remove(jid)
+
+    def cancel(self, job: dict, status: str = "cancelled") -> bool:
+        with self.lock:
+            jid = job["id"]
+            if self.jobs.get(jid) is not job:
+                return False
+            if job["status"] == status:
+                return True
+            if job["status"] not in ACTIVE_STATUSES:
+                return False
+            if jid in self.pending:
+                self.pending.remove(jid)
+            process = self.processes.get(jid)
+            if process is not None:
+                _stop_tree(process)
+            error = "AutoSync stopped before this job finished." if status == "interrupted" else None
+            self._finish(job, status, error)
+            self._discard_media(job)
+            return True
+
+    def shutdown(self):
+        with self.lock:
+            self.closing = True
+            for jid in list(self.processes):
+                try:
+                    self.cancel(self.jobs[jid], "interrupted")
+                except (OSError, subprocess.SubprocessError):
+                    LOGGER.exception("Could not stop AutoSync job %s at shutdown", jid)
+            worker = self.worker
+        if worker is not None:
+            worker.join(timeout=12)
 
     def _loop(self):
         while True:
-            jid = self.q.get()
-            job = self.get(jid)
-            if job is not None:
-                self._run(job)
+            with self.lock:
+                if not self.pending or self.closing:
+                    self.worker = None
+                    return
+                job = self.jobs[self.pending.popleft()]
+                try:
+                    process = self._launch(job)
+                except Exception as exc:
+                    self._record_failure(job, exc)
+                    continue
+            self._run(job, process)
 
-    def _run(self, job: dict):
+    def _launch(self, job: dict) -> subprocess.Popen:
         s = settings()
-        d = Path(job["dir"])
+        d = Path(job["dir"]).resolve()
         out = d / "out"
+        temp = d / "temp"
+        temp.mkdir(exist_ok=True)
         cmd = [sys.executable, "-u", s["tool"], "--video", job["video"], "--audio", job["audio"],
                "--syncnet", s["syncnet"], "--ckpt", s["ckpt"], "--conf", s["conf"], "--out", str(out)]
         if not job["use_camera_sound"]:
@@ -277,32 +455,57 @@ class Jobs:
         if s["enhance"] not in ("", "none"):
             cmd += ["--enhance", s["enhance"]]
         job["status"], job["started"] = "running", time.time()
-        last = ""                                                # last non-empty line of the tool's output
+        self._save(job)
+        env = {**os.environ, "TMP": str(temp), "TEMP": str(temp), "TMPDIR": str(temp)}
+        process = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+            cwd=str(ROOT), bufsize=1, env=env, start_new_session=os.name != "nt",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+        )
+        self.processes[job["id"]] = process
+        return process
+
+    def _record_failure(self, job: dict, exc: Exception):
+        msg = f"{type(exc).__name__}: {exc}".replace(str(job["dir"]), "")
+        self._finish(job, "failed", _short(msg))
+
+    def _run(self, job: dict, process: subprocess.Popen):
+        last = ""
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                 cwd=str(ROOT), bufsize=1)
-            for line in p.stdout:
-                line = line.rstrip().replace(str(d) + "/", "").replace(str(d), "")   # no server paths
-                if line.split("\r")[-1].strip():
-                    last = line.split("\r")[-1].strip()
-                if line and not line.startswith("\r"):
-                    job["log"].append(line[-300:])
-                    del job["log"][:-200]
-            p.wait()
-            rep = out / "report.json"
-            if p.returncode == 0 and rep.is_file():
-                job["report"] = json.loads(rep.read_text())
-                for k in ("video", "audio", "synced_video", "before_video", "after_video"):
-                    if isinstance(job["report"].get(k), str):          # no server paths in the answer
-                        job["report"][k] = Path(job["report"][k]).name
-                job["status"] = "done"
-            else:
-                job["error"] = _short(last or f"the tool stopped (exit code {p.returncode})")
-                job["status"] = "failed"
-        except Exception as e:  # noqa: BLE001  (any failure is reported to the user, the server keeps running)
-            msg = f"{type(e).__name__}: {e}".replace(str(d) + "/", "").replace(str(d), "")
-            job["error"], job["status"] = _short(msg), "failed"
-        job["seconds"] = round(time.time() - job["started"], 1)
+            with process.stdout:
+                for raw in process.stdout:
+                    line = raw.rstrip("\r\n")
+                    for root in {str(job["dir"]), str(Path(job["dir"]).resolve())}:
+                        line = line.replace(root + "/", "").replace(root + "\\", "").replace(root, "")
+                    with self.lock:
+                        if job["status"] != "running":
+                            break
+                        self._record_output(job, line)
+                    last = line.strip() or last
+            process.wait()
+            with self.lock:
+                if job["status"] != "running":
+                    return
+                rep = Path(job["dir"]) / "out" / "report.json"
+                if process.returncode == 0 and rep.is_file():
+                    job["report"] = json.loads(rep.read_text())
+                    for key in ("video", "audio", "synced_video", "before_video", "after_video"):
+                        if isinstance(job["report"].get(key), str):
+                            job["report"][key] = Path(job["report"][key]).name
+                    self._finish(job, "done")
+                else:
+                    self._finish(job, "failed", _short(last or f"the tool stopped (exit code {process.returncode})"))
+        except Exception as exc:
+            with self.lock:
+                if job["status"] == "running":
+                    try:
+                        _stop_tree(process)
+                    except (OSError, subprocess.SubprocessError):
+                        LOGGER.exception("Could not stop failed AutoSync job %s", job["id"])
+                    self._record_failure(job, exc)
+        finally:
+            with self.lock:
+                self.processes.pop(job["id"], None)
 
 
 def _short(text: str, n: int = 300) -> str:
@@ -312,10 +515,41 @@ def _short(text: str, n: int = 300) -> str:
 
 
 JOBS = Jobs()
-app = FastAPI(title="AutoSync API", version="1.0",
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    jobs = JOBS
+    await run_in_threadpool(jobs.restore, Path(settings()["work"]))
+    try:
+        yield
+    finally:
+        await run_in_threadpool(jobs.shutdown)
+
+
+app = FastAPI(lifespan=_lifespan, title="AutoSync API", version="1.0",
               description="Is this separate audio file the sound of this video? If yes, how far is it shifted? "
                           "Returns the decision (auto / review / no match), the offset, a calibrated confidence and "
                           "BEFORE / AFTER videos.")
+app.mount("/static", StaticFiles(directory=GUI / "static"), name="static")
+
+
+@app.middleware("http")
+async def private_diagnostics(request: Request, call_next):
+    path = request.url.path.rstrip("/")
+    docs = path in {"/openapi.json", "/redoc", "/docs", "/docs/oauth2-redirect"}
+    dev_asset = path.startswith("/dev/")
+    dev_api = path == "/api/results" or path.startswith("/api/results/") or re.match(
+        r"^/api/jobs/[^/]+/(?:files|feedback)(?:/|$)", path
+    )
+    if (docs or dev_asset or dev_api) and not _developer(request):
+        return JSONResponse({"detail": "Not found"}, status_code=404, headers={"Cache-Control": "no-store"})
+    response = await call_next(request)
+    if path in {"", "/user", "/dev", "/health", "/mode"} or docs or dev_asset or path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers.add_vary_header("Cookie, X-AutoSync-Mode")
+        response.headers["X-AutoSync-Mode"] = "developer" if _developer(request) else "user"
+    return response
 
 
 def _safe_ext(name: Optional[str], allowed) -> str:
@@ -340,19 +574,93 @@ async def _save(upload: UploadFile, dst: Path, max_mb: float):
         raise HTTPException(400, f"{upload.filename}: empty file")
 
 
-def _public(job: dict) -> dict:
+def _job_summary(job: dict, developer: bool = False) -> dict:
+    jid = job["id"]
+    waiting_position = JOBS.pending.index(jid) + 1 if jid in JOBS.pending else None
+    running = any(other["status"] == "running" for other in JOBS.jobs.values())
+    steps = job.get("steps", [])
+    started = job.get("started")
+    seconds = round(time.time() - started, 1) if started is not None and job["status"] == "running" else job.get("seconds")
+    return {"job_id": jid, "status": job["status"], "queue_position": waiting_position,
+            "position": waiting_position + int(running) if waiting_position else (1 if job["status"] == "running" else None),
+            "names": job.get("names", {}), "sizes": job.get("sizes", {}), "created": job["created"],
+            "started": started, "finished": job.get("finished"), "seconds": seconds,
+            **({"current_step": dict(steps[-1]) if steps else None,
+                "last_log_at": job.get("last_log_at"), "error": job.get("error")} if developer else {})}
+
+
+USER_OUTCOMES = {
+    "auto": ("Synced", "Synced automatically", "The audio and video line up and are ready to use."),
+    "review": ("Review", "Needs a person to check",
+               "We couldn't be sure the audio and video line up, so please review the result before using it."),
+    "no_match": ("No match", "Not the same recording",
+                 "The audio and video don't seem to belong together, so try another recording."),
+}
+NUDGE_STEP_S = C.FRAME_MS / 1000
+NUDGE_STEPS = {
+    "later-half": (-0.5, "−0.5 s"),
+    "later": (-NUDGE_STEP_S, "−1 frame"),
+    "later-small": (-0.01, "−10 ms"),
+    "earlier-small": (0.01, "+10 ms"),
+    "earlier": (NUDGE_STEP_S, "+1 frame"),
+    "earlier-half": (0.5, "+0.5 s"),
+}
+
+
+def _nudge_buttons() -> str:
+    return "\n".join(
+        f'<button type="button" class="ghost" data-direction="{name}" data-d="{step}">{label}</button>'
+        for name, (step, label) in NUDGE_STEPS.items()
+    )
+
+
+def _preview_files(job: dict) -> dict[str, Path]:
     out = Path(job["dir"]) / "out"
-    files = sorted(p.name for p in out.glob("*") if p.suffix in (".mp4", ".json")) if out.is_dir() else []
-    pos = None
-    if job["status"] == "queued":
-        with JOBS.lock:
-            waiting = [j for j in JOBS.jobs.values() if j["status"] == "queued"]
-        waiting.sort(key=lambda j: j["created"])
-        pos = 1 + [j["id"] for j in waiting].index(job["id"]) if job in waiting else None
-    return {"job_id": job["id"], "status": job["status"], "queue_position": pos,
-            "use_camera_sound": job["use_camera_sound"], "log": job["log"][-40:], "report": job.get("report"),
-            "error": job.get("error"), "seconds": job.get("seconds"), "files": files, "adjusted": job.get("adjusted"),
-            "saved_run": job.get("saved_run")}
+    choices = {}
+    for name, pattern in (("before.mp4", "1_BEFORE_*.mp4"), ("after.mp4", "2_AFTER_*.mp4"), ("synced.mp4", "synced.mp4")):
+        media = next((path for path in sorted(out.glob(pattern)) if path.is_file()), None)
+        if media:
+            choices[name] = media
+    adjusted_name = (job.get("adjusted") or {}).get("file")
+    if adjusted_name and (out / adjusted_name).is_file():
+        choices.update({"after.mp4": out / adjusted_name, "synced.mp4": out / adjusted_name})
+    return choices
+
+
+def _job_payload(job: dict, developer: bool = False) -> dict:
+    out = Path(job["dir"]) / "out"
+    with JOBS.lock:
+        summary = _job_summary(job, developer)
+        if job["status"] == "done":
+            report = job.get("report") or {}
+            badge, title, reason = USER_OUTCOMES.get(report.get("status"), USER_OUTCOMES["review"])
+            media = _preview_files(job)
+            result = {"job_id": job["id"], "status": "done", "outcome": {"badge": badge, "title": title, "reason": reason},
+                      "media": list(media), "can_nudge": "after.mp4" in media and bool(job.get("video") and job.get("audio")),
+                      "version": job.get("media_revision", "original")}
+            original = report.get("offset_s") or 0
+            current = (job.get("adjusted") or {}).get("offset_s", original)
+            if "before.mp4" in media and job.get("video") and job.get("audio"):
+                result["edit"] = {"original_s": original, "current_s": current}
+            if not developer:
+                return result
+            summary.update(result)
+            summary["nudge"] = {"step_ms": C.FRAME_MS, "total_ms": round((current - original) * 1000, 1)}
+        if not developer:
+            status = summary["status"]
+            step = job.get("steps", [])
+            number = step[-1]["number"] if step else 0
+            last_activity = job.get("last_log_at") or job.get("started")
+            phase = 3 if number >= 5 else 2 if number >= 2 else number
+            public = {**summary, "phase": phase,
+                      "taking_longer": status == "running" and last_activity is not None
+                      and time.time() - last_activity >= 180}
+            return public
+        files = sorted(p.name for p in out.glob("*") if not p.name.startswith(".") and p.suffix in (".mp4", ".json"))
+        return {**summary, "use_camera_sound": job["use_camera_sound"],
+                "log": [line[-300:] for line in job["log"] if line][-40:], "full_log": list(job["log"]),
+                "steps": [dict(step) for step in job.get("steps", [])], "report": job.get("report"),
+                "files": files, "adjusted": job.get("adjusted"), "saved_run": job.get("saved_run")}
 
 
 DECISION_RULE = [
@@ -372,21 +680,97 @@ def window_text(window_ms: float) -> str:
     return f"{fr} frame{'s' if fr != 1 else ''} ({window_ms:g} ms)"
 
 
+def _job_page(jid: Optional[str]) -> str:
+    return f"/?job={jid}" if jid and JOB_ID.fullmatch(jid) else "/"
+
+
+@app.post("/mode", include_in_schema=False)
+def select_mode(mode: str = Form(...), job: Optional[str] = Form(None)):
+    if mode not in {"user", "developer"}:
+        raise HTTPException(400, "Unknown mode")
+    response = RedirectResponse(_job_page(job), status_code=303)
+    response.set_cookie(MODE_COOKIE, mode, max_age=365 * 24 * 60 * 60, httponly=True, samesite="lax")
+    return response
+
+
 @app.get("/", response_class=HTMLResponse)
-def page():
-    return (STATIC / "index.html").read_text(encoding="utf-8")
+@app.get("/user", response_class=HTMLResponse, include_in_schema=False)
+def page(request: Request):
+    return _gui_page(_developer(request))
+
+
+@app.get("/dev", include_in_schema=False)
+def developer_page(job: Optional[str] = None):
+    return RedirectResponse(_job_page(job), status_code=303)
+
+
+@app.get("/dev/assets/diagnostics.js", include_in_schema=False)
+def developer_script():
+    return FileResponse(GUI / "diagnostics.js", media_type="text/javascript")
+
+
+def _gui_page(developer: bool) -> str:
+    assets = {f"{name}_version": sha256((GUI / "static" / asset).read_bytes()).hexdigest()[:12]
+              for name, asset in (("theme", "theme.css"), ("sync", "sync.js"))}
+    progress = (GUI / "progress.html").read_text(encoding="utf-8").rstrip()
+    progress = progress.replace(
+        "<!-- developer log -->", '<pre id="log" tabindex="0" aria-label="Job log"></pre>' if developer else ""
+    )
+    preview = (GUI / "preview.html").read_text(encoding="utf-8").rstrip()
+    buttons = _nudge_buttons()
+    preview = preview.replace(
+        "<!-- nudge buttons -->", buttons,
+    ).replace(
+        "<!-- report link -->",
+        '<a id="dl_report" href="#">Download report.json</a>' if developer else "",
+    )
+    touch = (GUI / "touch.html").read_text(encoding="utf-8").rstrip().replace(
+        "<!-- nudge buttons -->", buttons
+    ).replace("<!-- verification note -->", '<p class="note hidden" id="t_tol"></p>' if developer else "")
+    history = (GUI / "history.html").read_text(encoding="utf-8").rstrip()
+    filename = "dev.html" if developer else "index.html"
+    content = (GUI / filename).read_text(encoding="utf-8").rstrip().replace(
+        "  <!-- job progress -->", progress
+    ).replace("  <!-- video previews -->", preview).replace(
+        "  <!-- final touch -->", touch
+    ).replace("  <!-- job history -->", history)
+    if developer:
+        version = sha256((GUI / "diagnostics.js").read_bytes()).hexdigest()[:12]
+        diagnostic_script = f'<script src="/dev/assets/diagnostics.js?v={version}" defer></script>'
+        saved_tab = '<button type="button" id="tab_saved" aria-pressed="false">Saved results (validation)</button>'
+    else:
+        diagnostic_script = saved_tab = ""
+    return (GUI / "dashboard.html").read_text(encoding="utf-8").format(
+        **assets,
+        diagnostic_script=diagnostic_script,
+        mode="developer" if developer else "user",
+        title="Developer tools" if developer else "Sync your video",
+        subtitle="Sync a video, inspect the decision, or open a saved run." if developer
+        else "Line up a separate audio recording with your video.",
+        dev_badge='<span class="badge dev-badge">DEV</span>' if developer else "",
+        user_pressed=str(not developer).lower(),
+        developer_pressed=str(developer).lower(),
+        tab_group='role="group"' if developer else 'role="tablist"',
+        sync_tab='aria-pressed="true"' if developer else 'role="tab" aria-selected="true"',
+        saved_tab=saved_tab,
+        content=content,
+    )
 
 
 @app.get("/health")
-def health():
+def health(request: Request):
+    developer = _developer(request)
     miss = missing_files(settings())
-    body = {"ok": not miss, "missing": miss}
+    body = {"ok": not miss, **({"missing": miss} if developer else {})}
     return JSONResponse(body, status_code=200 if not miss else 503)
 
 
 @app.get("/api/info")
-def info():
+def info(request: Request):
+    developer = _developer(request)
     s = settings()
+    if not developer:
+        return {"ready": not missing_files(s), "keep_hours": float(s["keep_hours"])}
     th = None
     window_ms = float(C.FRAME_MS)                          # files fitted before 28 Nov: the window was 1 frame
     try:
@@ -407,7 +791,8 @@ def info():
             "thresholds": th, "device": device, "max_upload_mb": float(s["max_mb"]),
             "keep_hours": float(s["keep_hours"]), "missing": missing_files(s),
             "checks": probe_state(), "limits": limits(), "min_seconds": C.MIN_OVERLAP_S,
-            "feedback_enabled": bool(s["feedback_log"])}
+            "feedback_enabled": bool(s["feedback_log"]),
+            "model_path": str(Path(s["ckpt"]).resolve()), "confidence_path": str(Path(s["conf"]).resolve())}
 
 
 QUEUE_RETRY_S = 60          # Retry-After when the queue is full (a job takes about 1-3 minutes on a GPU)
@@ -432,17 +817,19 @@ async def sync(request: Request,
                video: UploadFile = File(..., description="the video (its own sound, if any, is optional)"),
                audio: UploadFile = File(..., description="the separately recorded audio file"),
                use_camera_sound: bool = Form(True, description="use the video's own sound if it has one")):
+    developer = _developer(request)
     _rate_limit(request)
     s = settings()
     miss = missing_files(s)
     if miss:
-        raise HTTPException(503, f"server not ready, missing: {', '.join(miss)}")
+        detail = f"server not ready, missing: {', '.join(miss)}" if developer else "Sync is unavailable. Ask the person who set up AutoSync for help."
+        raise HTTPException(503, detail)
     lim = limits()
     if lim["max_queue"] > 0 and JOBS.waiting() >= lim["max_queue"]:
         _queue_full()                                         # before the upload is written to disk
     JOBS.cleanup(float(s["keep_hours"]))
     jid = uuid.uuid4().hex[:12]
-    d = Path(s["work"]) / jid
+    d = Path(s["work"]).resolve() / jid
     (d / "in").mkdir(parents=True, exist_ok=True)
     try:
         vpath = d / "in" / ("video" + _safe_ext(video.filename, VIDEO_EXT))
@@ -459,16 +846,22 @@ async def sync(request: Request,
         shutil.rmtree(d, ignore_errors=True)
         raise HTTPException(400, "The uploaded files could not be checked; please try again with other files.")
     job = {"id": jid, "dir": str(d), "video": str(vpath), "audio": str(apath), "use_camera_sound": use_camera_sound,
-           "status": "queued", "created": time.time(), "log": [],
-           "names": {"video": video.filename, "audio": audio.filename}}
-    if not JOBS.add(job, lim["max_queue"]):                  # filled up while this upload was being checked
+           "status": "queued", "created": time.time(), "log": [], "steps": [],
+           "names": {"video": video.filename, "audio": audio.filename},
+           "sizes": {"video": vpath.stat().st_size, "audio": apath.stat().st_size}}
+    try:
+        added = JOBS.add(job, lim["max_queue"])
+    except OSError as exc:
+        shutil.rmtree(d, ignore_errors=True)
+        raise HTTPException(500, "The sync could not be saved on the server.") from exc
+    if not added:                                           # filled up while this upload was being checked
         shutil.rmtree(d, ignore_errors=True)
         _queue_full()
     return {"job_id": jid, "status": "queued", "poll": f"/api/jobs/{jid}"}
 
 
 def _job_or_404(jid: str) -> dict:
-    if not re.fullmatch(r"[0-9a-f]{12}", jid):
+    if not JOB_ID.fullmatch(jid):
         raise HTTPException(404, "no such job")
     job = JOBS.get(jid)
     if job is None:
@@ -476,9 +869,50 @@ def _job_or_404(jid: str) -> dict:
     return job
 
 
+@app.get("/api/jobs")
+def job_history(request: Request):
+    developer = _developer(request)
+    JOBS.cleanup(float(settings()["keep_hours"]))
+    with JOBS.lock:
+        return [_job_summary(job, developer) for job in sorted(JOBS.jobs.values(), key=lambda item: item["created"], reverse=True)]
+
+
+@app.get("/api/jobs/active")
+def active_jobs(request: Request):
+    developer = _developer(request)
+    with JOBS.lock:
+        running = next((job for job in JOBS.jobs.values() if job["status"] == "running"), None)
+        return {"running": _job_summary(running, developer) if running else None,
+                "queued": [_job_summary(JOBS.jobs[jid], developer) for jid in JOBS.pending]}
+
+
 @app.get("/api/jobs/{jid}")
-def job_status(jid: str):
-    return _public(_job_or_404(jid))
+def job_status(request: Request, jid: str):
+    developer = _developer(request)
+    return _job_payload(_job_or_404(jid), developer)
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def job_cancel(request: Request, jid: str):
+    developer = _developer(request)
+    job = _job_or_404(jid)
+    try:
+        cancelled = JOBS.cancel(job)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(500, "AutoSync could not stop this sync. Please try again.") from exc
+    if not cancelled:
+        raise HTTPException(409, "Only a queued or running sync can be stopped.")
+    return _job_payload(job, developer)
+
+
+@app.get("/api/jobs/{jid}/media/{name}")
+def preview_media(jid: str, name: str, download: bool = False):
+    job = _job_or_404(jid)
+    _done_or_409(job)
+    path = _preview_files(job).get(name)
+    if path is None:
+        raise HTTPException(404, "No such video")
+    return FileResponse(path, media_type="video/mp4", filename=name if download else None)
 
 
 @app.get("/api/jobs/{jid}/files/{name}")
@@ -530,22 +964,61 @@ def job_adjust(request: Request, jid: str,
         raise HTTPException(404, "this run has no video and audio file to adjust")
     if not (abs(offset_s) <= MAX_SHIFT_S):           # also refuses NaN
         raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
-    offset_s = round(offset_s, 3)
-    out = Path(job["dir"]) / "out"
-    dst = out / f"3_ADJUSTED_by_hand_{offset_s:+.3f}s.mp4"
+    target = round(offset_s, 4)
+    digits = 3 if target == round(target, 3) else 4
     with job.setdefault("_adjust_lock", threading.Lock()):
-        for old in out.glob("3_ADJUSTED_*.mp4"):
-            if old != dst:
-                old.unlink()
-        try:
-            shift_and_mux(job["video"], job["audio"], offset_s, dst)
-        except RuntimeError:
-            raise HTTPException(422, "ffmpeg could not make the adjusted video")
+        updated = _render_adjustment(job, target, digits)
+        return updated if _developer(request) else _job_payload(job)
+
+
+@app.post("/api/jobs/{jid}/nudge/{direction}")
+def job_nudge(request: Request, jid: str, direction: str):
+    if direction not in NUDGE_STEPS:
+        raise HTTPException(404, "Unknown audio control")
+    job = _job_or_404(jid)
+    _done_or_409(job)
+    with job.setdefault("_adjust_lock", threading.Lock()):
+        if not (job.get("video") and job.get("audio") and "after.mp4" in _preview_files(job)):
+            raise HTTPException(409, "This video cannot be adjusted")
+        original = (job.get("report") or {}).get("offset_s") or 0
+        current = (job.get("adjusted") or {}).get("offset_s", original)
+        step, _ = NUDGE_STEPS[direction]
+        target = round(current + step, 4)
+        if abs(target) > MAX_SHIFT_S:
+            raise HTTPException(400, "This video cannot be adjusted any further")
+        _render_adjustment(job, target, digits=4)
+        return _job_payload(job, _developer(request))
+
+
+def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
+    """Render under the job's adjustment lock and publish only the completed video."""
+    out = Path(job["dir"]) / "out"
+    dst = out / f"3_ADJUSTED_by_hand_{offset_s:+.{digits}f}s.mp4"
+    revision = uuid.uuid4().hex
+    pending = out / f".render-{revision}.mp4"
+    try:
+        shift_and_mux(job["video"], job["audio"], offset_s, pending)
+        pending.replace(dst)
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
+    finally:
+        pending.unlink(missing_ok=True)
     tool = (job.get("report") or {}).get("offset_s")
-    job["adjusted"] = {"offset_s": offset_s, "tool_offset_s": tool,
-                       "change_s": None if tool is None else round(offset_s - float(tool), 3), "file": dst.name}
-    job["log"].append(f"adjusted by hand: offset {offset_s:+.3f} s -> {dst.name}")
-    return job["adjusted"]
+    adjusted = {"offset_s": offset_s, "tool_offset_s": tool,
+                "change_s": None if tool is None else round(offset_s - float(tool), 3), "file": dst.name}
+    with JOBS.lock:
+        if JOBS.jobs.get(job["id"]) is job:
+            job["adjusted"] = adjusted
+            job["media_revision"] = revision
+            JOBS._write_log(job, f"adjusted by hand: offset {offset_s:+.3f} s -> {dst.name}")
+            JOBS._save(job)
+    for old in out.glob("3_ADJUSTED_*.mp4"):
+        if old != dst:
+            try:
+                old.unlink()
+            except OSError:
+                LOGGER.info("Could not remove an older render for AutoSync job %s", job["id"])
+    return adjusted
 
 
 FEEDBACK_ANSWERS = ("yes", "no", "unsure")
@@ -553,7 +1026,7 @@ FEEDBACK_ANSWERS = ("yes", "no", "unsure")
 
 @app.post("/api/jobs/{jid}/feedback")
 def job_feedback(jid: str,
-                 correct: str = Form(..., description="was the tool's answer right? yes | no | unsure"),
+                   correct: str = Form(..., description="was the tool's answer right? yes | no | unsure"),
                  offset_s: Optional[float] = Form(None, description="the right offset, if the person knows it, s"),
                  comment: Optional[str] = Form(None, description="a short note, at most 500 characters")):
     """Optional feedback log (only when AUTOSYNC_FEEDBACK_LOG is set): one JSON line per answer. It holds the job id,
@@ -601,8 +1074,8 @@ def results_list(refresh: bool = False):
 
 @app.post("/api/results/open")
 def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
-    """Open a saved run like a finished job. Its files are linked (not copied) into a job folder; when the run has no
-    BEFORE / AFTER videos (e.g. step 18b), they are made from its video and audio file."""
+    """Open a saved run like a finished job. Files are linked when supported, or copied into the job folder.
+    When the run has no BEFORE / AFTER videos, they are made from its video and audio file."""
     s = settings()
     d = saved.resolve_run(s["results"], run) if s["results"] else None
     if d is None:
@@ -612,12 +1085,19 @@ def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
     except Exception:  # noqa: BLE001
         raise HTTPException(422, "this run's report.json cannot be read")
     jid = uuid.uuid4().hex[:12]
-    jd = Path(s["work"]) / jid
+    jd = Path(s["work"]).resolve() / jid
     out = jd / "out"
     out.mkdir(parents=True, exist_ok=True)
     for f in sorted(d.iterdir()):
         if f.is_file() and f.suffix in (".mp4", ".json"):
-            os.symlink(f, out / f.name)
+            target = out / f.name
+            try:
+                os.symlink(f.resolve(), target)
+            except OSError:
+                try:
+                    os.link(f, target)
+                except OSError:
+                    shutil.copyfile(f, target)
     pick = lambda k: rep.get(k) if isinstance(rep.get(k), str) and Path(rep[k]).is_file() else None  # noqa: E731
     before = next(iter(sorted(d.glob("1_BEFORE_*.mp4"))), None)
     video, audio = pick("video"), pick("audio")
@@ -639,17 +1119,19 @@ def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
             rep[k] = Path(rep[k]).name
     if truth_s is not None and truth_s == truth_s:
         rep["truth_s"] = round(float(truth_s), 4)
+    now = time.time()
+    inputs = {kind: Path(path) for kind, path in (("video", video), ("audio", audio)) if path}
     job = {"id": jid, "dir": str(jd), "video": video, "audio": audio, "use_camera_sound": None, "status": "done",
-           "created": time.time(), "log": log, "report": rep, "seconds": 0.0, "saved_run": run}
-    with JOBS.lock:
-        JOBS.jobs[jid] = job
+           "created": now, "finished": now, "log": [], "steps": [], "report": rep, "seconds": 0.0, "saved_run": run,
+           "names": {kind: path.name for kind, path in inputs.items()},
+           "sizes": {kind: path.stat().st_size for kind, path in inputs.items()}}
+    JOBS.add_saved(job, log)
     return {"job_id": jid}
 
 
 @app.delete("/api/jobs/{jid}")
 def job_delete(jid: str):
-    job = _job_or_404(jid)
-    if job["status"] == "running":
+    _job_or_404(jid)
+    if not JOBS.remove(jid):
         raise HTTPException(409, "the job is running; delete it when it has finished")
-    JOBS.remove(jid)
     return {"deleted": jid}

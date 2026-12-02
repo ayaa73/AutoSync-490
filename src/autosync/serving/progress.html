@@ -1,0 +1,20 @@
+  <section id="queue_panel" class="card hidden" aria-labelledby="queue_heading">
+    <h2 id="queue_heading">Sync queue</h2>
+    <ol id="job_queue" class="job-list"></ol>
+  </section>
+
+  <section id="progress" class="card progress-card hidden" aria-label="Job progress">
+    <h2>Sync progress</h2>
+    <div class="row" role="status"><strong id="state"></strong><span id="secs" class="muted"></span></div>
+    <ul id="job_inputs" class="job-list"></ul>
+    <progress id="job_progress" class="job-progress" aria-label="Sync progress"></progress>
+    <ol id="job_steps" class="job-steps"></ol>
+    <p id="slow_step" class="note hidden">Still working. This can take a few minutes.</p>
+    <!-- developer log -->
+    <div class="row job-actions">
+      <button id="stop_sync" class="ghost hidden" type="button">Stop sync</button>
+      <button id="queue_sync" class="ghost hidden" type="button">Queue another sync</button>
+      <button id="new_sync" class="ghost hidden" type="button">Start a new sync</button>
+    </div>
+    <p id="job_notice" class="note" role="status"></p>
+  </section>

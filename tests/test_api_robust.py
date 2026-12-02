@@ -73,7 +73,9 @@ def api(tmp_path, monkeypatch):
     sys.path.insert(0, str(REPO / "src"))
     from autosync.serving import app as appmod
     appmod.JOBS = appmod.Jobs()                             # fresh jobs AND a fresh rate limiter
-    return TestClient(appmod.app), tmp_path, appmod
+    c = TestClient(appmod.app)
+    c.post("/mode", data={"mode": "developer"})
+    return c, tmp_path, appmod
 
 
 @pytest.fixture(scope="module")
@@ -203,13 +205,18 @@ def test_full_queue_gives_503(api, monkeypatch):
     assert post(c).status_code == 202                               # room again
 
 
-def test_queue_is_checked_again_when_the_job_is_added():
+def test_queue_is_checked_again_when_the_job_is_added(tmp_path, monkeypatch):
     """Two uploads checked at the same time can both pass the early check; Jobs.add checks again under its lock."""
     sys.path.insert(0, str(REPO / "src"))
     from autosync.serving import app as appmod
     jobs = appmod.Jobs()
-    jobs.start = lambda: None                                       # no worker: the jobs stay queued
-    mk = lambda i: {"id": f"{i:012x}", "dir": "/nonexistent", "status": "queued", "created": time.time()}  # noqa: E731
+    monkeypatch.setattr(jobs, "_start_locked", lambda: None)         # no worker: the jobs stay queued
+
+    def mk(i):
+        jid = f"{i:012x}"
+        folder = tmp_path / jid
+        folder.mkdir()
+        return {"id": jid, "dir": str(folder), "status": "queued", "created": time.time()}
     assert jobs.add(mk(1), max_queue=2) and jobs.add(mk(2), max_queue=2)
     assert jobs.add(mk(3), max_queue=2) is False and len(jobs.jobs) == 2
     assert jobs.add(mk(4), max_queue=0) is True                     # 0 = no limit

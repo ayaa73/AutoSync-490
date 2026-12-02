@@ -153,6 +153,10 @@ saves its tests in (Colab step 25 does this), a **Saved results (validation)** t
 the known-shift tests, phone tests) with PASS / FAIL, and opens any of them with its videos and the +/- buttons. Uploads are deleted after
 6 hours or with "Delete my files now".
 
+Video uploads can be silent when you supply a separate recording. AutoSync uses lip motion when camera audio is
+unavailable. The adjustment API preserves requested shifts up to 600 seconds in either direction, including shifts
+longer than the clip. Sections outside the separate recording play as silence.
+
 **Sound cleaner (optional, under evaluation, 21-22 Nov, Aya).** `AUTOSYNC_ENHANCE=dfn` (tool: `--enhance dfn`) cleans the
 separate audio with the pretrained DeepFilterNet 3 before SyncNet embeds it (test-time speech enhancement; its own
 15 ms delay is measured and corrected; the GCC-PHAT path keeps the raw sound). Install: `pip install dfnstream-py

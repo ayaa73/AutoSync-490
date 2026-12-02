@@ -285,9 +285,10 @@ def test_adjust_while_previous_render_is_open(client, monkeypatch):
         assert third not in (first, second) and skipped == [path]
         render = first.rsplit("_", 1)[1].removesuffix(".mp4")
         assert c.get(base + f"/files/shifted.mp4?view=customer&render={render}").content == playing.read() == b"1.0"
-    clamped = adjust("3")
+    requested = adjust("3")
     assert not path.exists()
-    assert c.get(base + f"/files/{clamped}").content == b"2.0"
+    assert c.get(base + f"/files/{requested}").content == b"3.0"
+    assert c.get(base).json()["adjusted"]["offset_s"] == 3.0
 
 
 def test_ordered_export_burst_can_retry_latest_offset(client, monkeypatch):
@@ -327,14 +328,33 @@ def test_ordered_export_burst_can_retry_latest_offset(client, monkeypatch):
     assert c.get(f"/api/jobs/{jid}/files/shifted.mp4?view=customer").content == b"0.49"
 
 
-def test_customer_rejects_video_without_audio(client, monkeypatch):
+def test_customer_accepts_video_without_audio(client, monkeypatch):
     c, tmp = client
     video, audio = _real_media(tmp)
     monkeypatch.setenv("AUTOSYNC_PROBE", "1")
     result = c.post("/api/sync?view=customer", files={"video": ("silent.mp4", video), "audio": ("a.wav", audio)})
-    assert result.status_code == 400
-    assert result.json() == {"code": "video_audio", "message": "The video needs an audio track. Choose a video with sound."}
-    assert not list((tmp / "jobs").iterdir())
+    assert result.status_code == 202
+    assert wait(c, result.json()["job_id"])["status"] == "done"
+
+
+def test_customer_reports_missing_ffmpeg_and_offset_range(client, monkeypatch):
+    from autosync.serving import app as appmod
+
+    c, _ = client
+    files = {"video": ("v.mp4", b"vid"), "audio": ("a.wav", b"aud")}
+    reply = c.post("/api/sync?view=customer", files=files)
+    jid = reply.json()["job_id"]
+    assert wait(c, jid)["status"] == "done"
+    invalid = c.post(f"/api/jobs/{jid}/adjust?view=customer", data={"offset_s": "601"})
+    assert invalid.status_code == 400
+    assert invalid.json()["code"] == "shift_range"
+    assert "-600 and +600 seconds" in invalid.json()["message"]
+
+    monkeypatch.setenv("AUTOSYNC_PROBE", "1")
+    monkeypatch.setattr(appmod.shutil, "which", lambda name: name if name == "ffprobe" else None)
+    unavailable = c.post("/api/sync?view=customer", files=files)
+    assert unavailable.status_code == 503
+    assert unavailable.json()["code"] == "ffmpeg_missing"
 
 
 def test_info_has_the_decision_rule(client):

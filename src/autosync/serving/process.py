@@ -1,5 +1,6 @@
 """Keep media subprocess trees tied to the lifetime of the serving process."""
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -22,6 +23,8 @@ def media_process(command, **kwargs):
 
 
 def run_media(command, *, timeout):
+    if shutil.which(command[0]) is None:
+        raise FileNotFoundError(command[0])
     with media_process(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
         _, errors = process.communicate(timeout=timeout)
         if process.returncode:

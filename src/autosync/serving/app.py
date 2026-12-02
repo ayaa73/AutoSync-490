@@ -182,8 +182,6 @@ def check_upload(path: Path, kind: str, max_seconds: float, customer: bool = Fal
     if not info[kind]:
         what = "no picture (no video stream)" if kind == "video" else "no sound (no audio stream)"
         raise HTTPException(400, f"The {noun} has {what}; please upload a file that contains {kind}.")
-    if customer and kind == "video" and not info["audio"]:
-        raise HTTPException(400, "The video needs an audio track. Choose a video with sound.")
     d = info["duration"]
     stream_duration = info.get(f"{kind}_duration") or d
     if customer and stream_duration is None:
@@ -407,7 +405,8 @@ CUSTOMER_MESSAGES = {
     "too_long": "One of your files is too long. Please choose a shorter file.",
     "too_short": "One of your files is too short. Please choose a longer recording.",
     "file_type": "Please choose a readable video and audio recording in a supported format.",
-    "video_audio": "The video needs an audio track. Choose a video with sound.",
+    "ffmpeg_missing": "FFmpeg is missing from the server. Install FFmpeg and add it to PATH, then try again.",
+    "shift_range": f"Choose an audio shift between -{MAX_SHIFT_S:g} and +{MAX_SHIFT_S:g} seconds.",
     "media_check": "Media checking is unavailable. Make sure FFmpeg and FFprobe are installed.",
     "no_face": "We couldn’t find a face to follow. Please try a video with a clearly visible face.",
     "expired": "This job is no longer available. Please upload your files again.",
@@ -423,12 +422,14 @@ def _customer_error(detail: str, status: int = 0) -> str:
     message = detail.lower()
     if "media checking is unavailable" in message:
         return "media_check"
+    if "ffmpeg is missing" in message:
+        return "ffmpeg_missing"
+    if "offset_s must be between" in message:
+        return "shift_range"
     if status in (429, 503):
         return "busy"
     if "no such job" in message:
         return "expired"
-    if "video needs an audio track" in message:
-        return "video_audio"
     if "export is already in progress" in message:
         return "export_busy"
     if "export this video" in message or "clip duration could not be read" in message:
@@ -616,6 +617,8 @@ async def sync(request: Request,
         await _save(audio, apath, float(s["max_mb"]))
         probe = probe_state()
         if probe["upload_checks"]:
+            if customer and shutil.which("ffmpeg") is None:
+                raise HTTPException(503, CUSTOMER_MESSAGES["ffmpeg_missing"])
             durations["video"] = await run_in_threadpool(check_upload, vpath, "video", lim["max_seconds"], customer)
             durations["audio"] = await run_in_threadpool(check_upload, apath, "audio", lim["max_seconds"], customer)
         elif customer and not probe["ffprobe_found"] and cfg("AUTOSYNC_PROBE", "1").strip().lower() not in ("0", "false", "no", "off"):
@@ -801,13 +804,13 @@ def job_adjust(request: Request, jid: str,
                     durations[kind] = info.get(f"{kind}_duration") or info.get("duration")
             if not all(durations.values()):
                 raise HTTPException(422, "The clip duration could not be read. Try uploading the files again.")
-            bound = int(min(durations["video"], MAX_SHIFT_S) * 1000) / 1000
-            offset_s = max(-bound, min(bound, offset_s))
             dst = out / f"3_ADJUSTED_by_hand_{offset_s:+.3f}s_{render}.mp4"
             playback.export_video(job["video"], job["audio"], offset_s, durations["video"], durations["audio"], pending)
             pending.replace(dst)
-        except (OSError, RuntimeError, subprocess.SubprocessError):
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             _discard(pending)
+            if isinstance(error, FileNotFoundError) and shutil.which("ffmpeg") is None:
+                raise HTTPException(503, CUSTOMER_MESSAGES["ffmpeg_missing"])
             raise HTTPException(422, "Couldn’t export this video as MP4. Try an MP4 source that uses H.264.")
         tool = (job.get("report") or {}).get("offset_s")
         adjusted = {"offset_s": offset_s, "tool_offset_s": tool,

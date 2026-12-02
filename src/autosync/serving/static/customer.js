@@ -300,7 +300,16 @@ async function exportVideo() {
   try {
     const data = new FormData();
     data.set("offset_s", (currentShift / 1000).toFixed(3));
-    const result = await request("/api/jobs/" + job + "/adjust", {method: "POST", body: data}, 150000);
+    const deadline = performance.now() + 150000;
+    let result;
+    while (!result) {
+      try {
+        result = await request("/api/jobs/" + job + "/adjust", {method: "POST", body: data}, 150000);
+      } catch (failure) {
+        if (failure.code !== "export_busy" || performance.now() >= deadline) throw failure;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
     if (!result.render) throw problem("Couldn’t export the video. Please try again.");
     const link = document.createElement("a");
     link.href = file("shifted.mp4") + "&render=" + encodeURIComponent(result.render) + "&download=true";

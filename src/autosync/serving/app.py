@@ -762,20 +762,21 @@ def job_adjust(request: Request, jid: str,
                view: str = ""):
     """The user's final touch: render the video with the offset chosen by hand (+/- buttons). Same convention and
     same ffmpeg step as the tool (positive: the audio file started earlier, its start is cut)."""
-    _rate_limit(request)
     job = _job_or_404(jid)
     _done_or_409(job)
     if not (job.get("video") and job.get("audio")):
         raise HTTPException(404, "this run has no video and audio file to adjust")
-    if not (abs(offset_s) <= MAX_SHIFT_S):           # also refuses NaN
-        raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
-    offset_s = round(offset_s, 3)
     out = Path(job["dir"]) / "out"
     render = uuid.uuid4().hex
     lock = job.setdefault("_adjust_lock", threading.Lock())
     if not lock.acquire(blocking=False):
-        raise HTTPException(409, "An export is already in progress. Please wait for it to finish.")
+        raise HTTPException(409, "An export is already in progress. Please wait for it to finish.",
+                            headers={"Retry-After": "1"})
     try:
+        _rate_limit(request)
+        if not (abs(offset_s) <= MAX_SHIFT_S):       # also refuses NaN
+            raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
+        offset_s = round(offset_s, 3)
         # Keep serving the current render until the browser has had a chance to switch.
         current = (job.get("adjusted") or {}).get("file")
         for old in out.glob("3_ADJUSTED_*.mp4"):

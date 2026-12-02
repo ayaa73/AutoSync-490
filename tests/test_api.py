@@ -271,7 +271,7 @@ def test_adjust_while_previous_render_is_open(client, monkeypatch):
     assert c.get(base + f"/files/{clamped}").content == b"2.0"
 
 
-def test_concurrent_exports_return_json_conflict(client, monkeypatch):
+def test_ordered_export_burst_can_retry_latest_offset(client, monkeypatch):
     from autosync.serving import app as appmod
 
     c, _ = client
@@ -281,23 +281,31 @@ def test_concurrent_exports_return_json_conflict(client, monkeypatch):
     url = f"/api/jobs/{jid}/adjust?view=customer"
     entered, release = Event(), Event()
 
-    def export(_video, _audio, _shift, _vd, _ad, destination):
+    def export(_video, _audio, shift, _vd, _ad, destination):
         entered.set()
         assert release.wait(10)
-        destination.write_bytes(b"exported")
+        destination.write_bytes(str(shift).encode())
 
     monkeypatch.setattr(appmod, "ffprobe", lambda _: {"duration": 3.0})
     monkeypatch.setattr(appmod.playback, "export_video", export)
     with ThreadPoolExecutor() as executor:
-        first = executor.submit(c.post, url, data={"offset_s": "1"})
+        first = executor.submit(c.post, url, data={"offset_s": "0"})
         try:
             assert entered.wait(5)
-            for _ in range(3):
-                repeat = c.post(url, data={"offset_s": "1"})
+            for milliseconds in range(10, 500, 10):
+                repeat = c.post(url, data={"offset_s": str(milliseconds / 1000)})
                 assert repeat.status_code == 409 and repeat.json()["code"] == "export_busy"
+                assert repeat.headers["retry-after"] == "1"
         finally:
             release.set()
         assert first.result(timeout=10).status_code == 200
+    latest = c.post(url, data={"offset_s": "0.49"})
+    assert latest.status_code == 200
+    assert latest.json()["shift_ms"] == 490
+    published = c.get(f"/api/jobs/{jid}").json()["adjusted"]
+    assert set(published) == {"offset_s", "tool_offset_s", "change_s", "file"}
+    assert published["offset_s"] == 0.49
+    assert c.get(f"/api/jobs/{jid}/files/shifted.mp4?view=customer").content == b"0.49"
 
 
 def test_customer_rejects_video_without_audio(client, monkeypatch):

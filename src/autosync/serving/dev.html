@@ -440,7 +440,15 @@ $("t_make").addEventListener("click", async () => {
   $("t_make").disabled = true; $("t_status").textContent = "Making the video…";
   try {
     const fd = new FormData(); fd.set("offset_s", String(cur));
-    const r = await fetch(`api/jobs/${job}/adjust`, { method: "POST", body: fd }); const b = await r.json();
+    const urlForAdjustment = `api/jobs/${job}/adjust`;
+    const deadline = performance.now() + 150000;
+    let r = await fetch(urlForAdjustment, { method: "POST", body: fd });
+    while (r.status === 409 && r.headers.has("Retry-After") && performance.now() < deadline) {
+      await r.body?.cancel();
+      await new Promise(resolve => setTimeout(resolve, Number(r.headers.get("Retry-After")) * 1000));
+      r = await fetch(urlForAdjustment, { method: "POST", body: fd });
+    }
+    const b = await r.json();
     if (!r.ok) throw new Error(b.detail || r.statusText);
     const url = `api/jobs/${job}/files/${encodeURIComponent(b.file)}?download=true`;
     $("t_status").innerHTML = ""; const a = document.createElement("a"); a.href = url; a.textContent = `Download ${b.file}`;

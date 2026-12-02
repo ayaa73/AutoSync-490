@@ -37,6 +37,7 @@ rep = {"match": "yes", "status": "auto", "offset_s": 2.0, "confidence": 0.93, "m
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOSYNC_DEV", "1")
     sn = tmp_path / "sn"
     (sn / "data").mkdir(parents=True)
     (sn / "detectors" / "s3fd" / "weights").mkdir(parents=True)
@@ -111,6 +112,26 @@ def test_customer_status_and_media_exclude_diagnostics(client, monkeypatch):
     assert "2 s long" in wait(c, jid)["error"]
     failed = c.get(f"/api/jobs/{jid}?view=customer").json()
     assert failed["status"] == "failed" and failed["code"] == "too_short" and failed["message"]
+
+
+def test_developer_diagnostics_require_enabled_flag(client, monkeypatch):
+    c, tmp = client
+    response = c.post("/api/sync", files={"video": ("talk.mp4", b"vid"), "audio": ("rec.wav", b"aud")})
+    jid = response.json()["job_id"]
+    assert wait(c, jid)["status"] == "done"
+    path = f"/api/jobs/{jid}"
+    report_path = path + "/files/report.json"
+    assert c.get(path + "?view=developer").json()["report"]["thresholds"] == {"face_auto": 0.846}
+    assert c.get(report_path + "?view=developer").status_code == 200
+
+    monkeypatch.delenv("AUTOSYNC_DEV")
+    for query in ("", "?view=developer", "?view=legacy"):
+        status = c.get(path + query)
+        assert status.status_code == 200
+        assert set(status.json()) == {"status", "step", "shift_ms", "max_shift_ms", "names"}
+        assert str(tmp) not in status.text
+        assert c.get(report_path + query).status_code == 404
+    assert c.get("/dev").status_code == 404
 
 
 def test_sync_job_end_to_end(client):

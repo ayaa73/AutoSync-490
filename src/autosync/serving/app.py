@@ -489,6 +489,10 @@ async def _save(upload: UploadFile, dst: Path, max_mb: float):
         raise HTTPException(400, f"{upload.filename}: empty file")
 
 
+def _developer_enabled() -> bool:
+    return cfg("AUTOSYNC_DEV", "") == "1"
+
+
 def _public(job: dict) -> dict:
     out = Path(job["dir"]) / "out"
     files = sorted(p.name for p in out.glob("*") if p.suffix in (".mp4", ".json")) if out.is_dir() else []
@@ -528,7 +532,7 @@ def page():
 
 @app.get("/dev", response_class=HTMLResponse, include_in_schema=False)
 def developer_page():
-    if cfg("AUTOSYNC_DEV", "") != "1":
+    if not _developer_enabled():
         raise HTTPException(404, "Not Found")
     return HTMLResponse((STATIC.parent / "dev.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control": "no-store"})
@@ -652,7 +656,7 @@ def _customer_files(job: dict) -> dict:
 @app.get("/api/jobs/{jid}")
 def job_status(jid: str, view: str = ""):
     job = _job_or_404(jid)
-    if view == "customer":
+    if view == "customer" or not _developer_enabled():
         status = job["status"]
         body = {"status": status, "step": job.get("step", 0)}
         if status == "done":
@@ -673,7 +677,7 @@ def job_status(jid: str, view: str = ""):
             body["message"] = CUSTOMER_MESSAGES[body["code"]]
         return body
     body = _public(job)
-    if view == "developer" and cfg("AUTOSYNC_DEV", "") == "1":
+    if view == "developer":
         body["log"] = job["log"][:]
     return body
 
@@ -681,7 +685,7 @@ def job_status(jid: str, view: str = ""):
 @app.get("/api/jobs/{jid}/files/{name}")
 def job_file(jid: str, name: str, download: bool = False, view: str = "", render: Optional[str] = None):
     job = _job_or_404(jid)
-    if view == "customer":
+    if view == "customer" or not _developer_enabled():
         _done_or_409(job)
         if name == "preview.mp4":
             source = _customer_files(job)["after.mp4"]

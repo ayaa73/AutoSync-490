@@ -56,6 +56,7 @@ NEW_ENV = ("AUTOSYNC_PROBE", "AUTOSYNC_MAX_SECONDS", "AUTOSYNC_MAX_QUEUE", "AUTO
 
 @pytest.fixture()
 def api(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOSYNC_DEV", "1")
     sn = tmp_path / "sn"
     (sn / "data").mkdir(parents=True)
     (sn / "detectors" / "s3fd" / "weights").mkdir(parents=True)

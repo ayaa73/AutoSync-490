@@ -84,6 +84,7 @@ from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Dict, Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -485,6 +486,7 @@ class Jobs:
                 rep = Path(job["dir"]) / "out" / "report.json"
                 if process.returncode == 0 and rep.is_file():
                     job["report"] = json.loads(rep.read_text())
+                    job["original_offset_s"] = job["report"].get("offset_s")
                     for key in ("video", "audio", "synced_video", "before_video", "after_video"):
                         if isinstance(job["report"].get(key), str):
                             job["report"][key] = Path(job["report"][key]).name
@@ -626,6 +628,12 @@ def _preview_files(job: dict) -> dict[str, Path]:
     return choices
 
 
+def _original_offset(job: dict) -> Optional[float]:
+    if "original_offset_s" in job:
+        return job["original_offset_s"]
+    return (job.get("report") or {}).get("offset_s")
+
+
 def _job_payload(job: dict, developer: bool = False) -> dict:
     out = Path(job["dir"]) / "out"
     with JOBS.lock:
@@ -637,8 +645,9 @@ def _job_payload(job: dict, developer: bool = False) -> dict:
             result = {"job_id": job["id"], "status": "done", "outcome": {"badge": badge, "title": title, "reason": reason},
                       "media": list(media), "can_nudge": "after.mp4" in media and bool(job.get("video") and job.get("audio")),
                       "version": job.get("media_revision", "original")}
-            original = report.get("offset_s") or 0
+            original = _original_offset(job) or 0
             current = (job.get("adjusted") or {}).get("offset_s", original)
+            result["can_reset"] = result["can_nudge"] and current != original
             if "before.mp4" in media and job.get("video") and job.get("audio"):
                 result["edit"] = {"original_s": original, "current_s": current}
             if not developer:
@@ -683,15 +692,41 @@ def _job_page(jid: Optional[str]) -> str:
     return f"/?job={jid}" if jid and JOB_ID.fullmatch(jid) else "/"
 
 
+def _mode_response(mode: str, destination: str) -> RedirectResponse:
+    response = RedirectResponse(destination, status_code=303)
+    response.set_cookie(MODE_COOKIE, mode, max_age=365 * 24 * 60 * 60, path="/", httponly=True, samesite="lax")
+    return response
+
+
+def _mode_return_page(request: Request) -> str:
+    try:
+        referrer = urlsplit(request.headers.get("referer", ""))
+    except ValueError:
+        return "/"
+    origin = urlsplit(str(request.url))
+    if (referrer.scheme, referrer.netloc) == (origin.scheme, origin.netloc) and referrer.path in {"/", "/user"}:
+        return referrer.path + ("?" + referrer.query if referrer.query else "")
+    return "/"
+
+
+@app.get("/mode", include_in_schema=False)
+def switch_mode(request: Request, selection: Optional[str] = Query(None, alias="set")):
+    if selection is None:
+        mode = "user" if _developer(request) else "developer"
+    else:
+        mode = "developer" if selection == "dev" else "user"
+    if cfg("AUTOSYNC_DEV", "") != "1":
+        mode = "user"
+    return _mode_response(mode, _mode_return_page(request))
+
+
 @app.post("/mode", include_in_schema=False)
 def select_mode(mode: str = Form(...), job: Optional[str] = Form(None)):
     if mode not in {"user", "developer"}:
         raise HTTPException(400, "Unknown mode")
     if mode == "developer" and cfg("AUTOSYNC_DEV", "") != "1":
         raise HTTPException(404, "Not found")
-    response = RedirectResponse(_job_page(job), status_code=303)
-    response.set_cookie(MODE_COOKIE, mode, max_age=365 * 24 * 60 * 60, httponly=True, samesite="lax")
-    return response
+    return _mode_response(mode, _job_page(job))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -998,7 +1033,7 @@ def job_nudge(request: Request, jid: str, direction: str,
     with job.setdefault("_adjust_lock", threading.Lock()):
         if not (job.get("video") and job.get("audio") and "after.mp4" in _preview_files(job)):
             raise HTTPException(409, "This video cannot be adjusted")
-        original = (job.get("report") or {}).get("offset_s") or 0
+        original = _original_offset(job) or 0
         current = (job.get("adjusted") or {}).get("offset_s", original)
         step, _ = NUDGE_STEPS[direction]
         if step_ms is not None:
@@ -1012,6 +1047,27 @@ def job_nudge(request: Request, jid: str, direction: str,
         if developer:
             payload["nudge"]["step_ms"] = round(abs(step) * 1000)
         return payload
+
+
+@app.post("/api/jobs/{jid}/reset")
+def job_reset(request: Request, jid: str):
+    job = _job_or_404(jid)
+    _done_or_409(job)
+    with job.setdefault("_adjust_lock", threading.Lock()):
+        with JOBS.lock:
+            if JOBS.jobs.get(jid) is not job:
+                raise HTTPException(404, "No such job")
+            original = _original_offset(job) or 0
+            if (job.get("adjusted") or {}).get("offset_s", original) != original:
+                revision = uuid.uuid4().hex
+                restored = {**job, "media_revision": revision}
+                del restored["adjusted"]
+                # Publish the original output again without encoding it a second time.
+                JOBS._save(restored)
+                del job["adjusted"]
+                job["media_revision"] = revision
+                _remove_old_adjustments(job)
+            return _job_payload(job, _developer(request))
 
 
 def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
@@ -1037,7 +1093,7 @@ def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
         raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
     finally:
         pending.unlink(missing_ok=True)
-    tool = (job.get("report") or {}).get("offset_s")
+    tool = _original_offset(job)
     adjusted = {"offset_s": offset_s, "tool_offset_s": tool,
                 "change_s": None if tool is None else round(offset_s - float(tool), 3), "file": dst.name}
     with JOBS.lock:
@@ -1046,13 +1102,17 @@ def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
             job["media_revision"] = revision
             JOBS._write_log(job, f"adjusted by hand: offset {offset_s:+.3f} s -> {dst.name}")
             JOBS._save(job)
-    for old in out.glob("3_ADJUSTED_*.mp4"):
-        if old != dst:
+    _remove_old_adjustments(job, keep=dst)
+    return adjusted
+
+
+def _remove_old_adjustments(job: dict, keep: Optional[Path] = None):
+    for old in (Path(job["dir"]) / "out").glob("3_ADJUSTED_*.mp4"):
+        if old != keep:
             try:
                 old.unlink()
             except OSError:
                 LOGGER.info("Could not remove an older render for AutoSync job %s", job["id"])
-    return adjusted
 
 
 FEEDBACK_ANSWERS = ("yes", "no", "unsure")
@@ -1157,6 +1217,7 @@ def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
     inputs = {kind: Path(path) for kind, path in (("video", video), ("audio", audio)) if path}
     job = {"id": jid, "dir": str(jd), "video": video, "audio": audio, "use_camera_sound": None, "status": "done",
            "created": now, "finished": now, "log": [], "steps": [], "report": rep, "seconds": 0.0, "saved_run": run,
+           "original_offset_s": rep.get("offset_s"),
            "names": {kind: path.name for kind, path in inputs.items()},
            "sizes": {kind: path.stat().st_size for kind, path in inputs.items()}}
     JOBS.add_saved(job, log)

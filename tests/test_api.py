@@ -181,6 +181,55 @@ def test_user_output_keeps_editing_and_history_without_diagnostics(review_job):
     assert c.get(f"{path}/media/synced.mp4").content == b"render 7"
 
 
+@pytest.mark.parametrize("mode", ["user", "developer"])
+def test_reset_restores_the_original_review_output(review_job, mode):
+    c, job, rendered = review_job
+    c.post("/mode", data={"mode": mode})
+    path = f"/api/jobs/{job}"
+    after = f"{path}/media/after.mp4"
+    download = f"{path}/media/synced.mp4?download=true"
+    original_after = c.get(after).content
+    original_download = c.get(download).content
+    original = c.get(path).json()
+    assert original["outcome"]["badge"] == "Review"
+    assert original["can_reset"] is False
+
+    # Returning to the same value with opposite nudges leaves nothing to reset.
+    for direction, can_reset in (("earlier", True), ("later", False)):
+        response = c.post(f"{path}/nudge/{direction}", params={"step_ms": 17})
+        assert response.status_code == 200
+        assert response.json()["can_reset"] is can_reset
+
+    for endpoint, params, form, expected in (
+        ("nudge/later", {"step_ms": 500}, {}, 2.4665),
+        ("adjust", {}, {"offset_s": "3.2165"}, 3.2165),
+    ):
+        changed = c.post(f"{path}/{endpoint}", params=params, data=form)
+        assert changed.status_code == 200
+        assert rendered[-1] == expected
+        edited = c.get(path).json()
+        assert edited["can_reset"] is True
+        assert c.get(after).content != original_after
+
+        response = c.post(f"{path}/reset")
+        assert response.status_code == 200
+        restored = response.json()
+        assert restored["can_reset"] is False
+        assert restored["edit"] == original["edit"] == {"original_s": 2.9665, "current_s": 2.9665}
+        assert restored["version"] != edited["version"]
+        assert c.get(path).json() == restored
+        assert c.get(after).content == original_after
+        assert c.get(download).content == original_download
+        assert c.post(f"{path}/reset").json()["version"] == restored["version"]
+        if mode == "developer":
+            assert restored["nudge"]["total_ms"] == 0
+            assert restored["report"]["offset_s"] == 2.9665
+            assert restored["adjusted"] is None
+        else:
+            assert not any(token in response.text.lower() for token in PRIVATE_TERMS)
+    assert rendered == [2.9835, 2.9665, 2.4665, 3.2165]
+
+
 def test_flag_off_keeps_job_state_and_history_public_even_with_developer_cookie(review_job, monkeypatch):
     from autosync.serving import app
 
@@ -201,6 +250,8 @@ def test_flag_off_keeps_job_state_and_history_public_even_with_developer_cookie(
     assert c.get("/api/jobs").json()[0]["names"]["video"] == "clip.mp4"
     assert c.get("/dev").status_code == 404
     assert c.post("/mode", data={"mode": "developer"}).status_code == 404
+    switch = c.get("/mode?set=dev", follow_redirects=False)
+    assert switch.status_code == 303 and switch.cookies["autosync_mode"] == "user"
 
 
 def test_pcm_preview_uses_byte_ranges_without_conversion(review_job):
@@ -245,6 +296,50 @@ def test_export_burst_retries_latest_offset(review_job, monkeypatch):
     assert {"offset_s", "tool_offset_s", "change_s", "file"} <= result.keys()
     assert result["offset_s"] == 0.49
     assert c.get(f"/api/jobs/{jid}/media/synced.mp4").content == b"0.49"
+
+
+def test_get_mode_switch_persists_and_changes_job_responses(review_job):
+    c, job, _ = review_job
+    path = f"/api/jobs/{job}"
+    job_page = f"/user?job={job}"
+    assert 'value="user" aria-pressed="true"' in c.get(job_page).text
+
+    referrer = str(c.base_url).rstrip("/") + job_page
+    switched = c.get("/mode?set=dev", headers={"Referer": referrer}, follow_redirects=False)
+    assert switched.status_code == 303 and switched.headers["location"] == job_page
+    cookie = switched.headers["set-cookie"]
+    for attribute in ("autosync_mode=developer", "Path=/", "SameSite=lax", "HttpOnly", "Max-Age=31536000"):
+        assert attribute in cookie
+    for _ in range(2):
+        html = c.get(job_page).text
+        assert ">DEV</span>" in html and "Decision details" in html and "Download report.json" in html
+        assert c.get(path).json()["report"]["confidence"] == 0.41
+    assert c.get(f"{path}/files/report.json").status_code == 200
+
+    for target, expected in (
+        ("/mode?set=user", "user"),
+        ("/mode", "developer"),
+        ("/mode", "user"),
+        ("/mode?set=dev", "developer"),
+        ("/mode?set=invalid", "user"),
+        ("/mode?set=dev", "developer"),
+        ("/mode?set=", "user"),
+        ("/mode?set=developer", "user"),
+    ):
+        switched = c.get(target, follow_redirects=False)
+        assert switched.status_code == 303 and switched.headers["location"] == "/"
+        assert switched.cookies["autosync_mode"] == expected
+        if expected == "user":
+            for url in (job_page, path, "/api/info", "/api/jobs"):
+                assert not any(term in c.get(url).text.lower() for term in PRIVATE_TERMS), url
+            assert c.get(f"{path}/files/report.json").status_code == 404
+
+
+@pytest.mark.parametrize("referrer", ["https://outside.example/", "http://[", "http://testserver/mode?set=dev"])
+def test_get_mode_switch_falls_back_to_root_for_other_referrers(client, referrer):
+    c, _ = client
+    response = c.get("/mode?set=user", headers={"Referer": referrer}, follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/"
 
 
 def test_developer_mode_persists_and_includes_diagnostics_and_nudge_details(review_job):

@@ -76,9 +76,12 @@ def test_after_controls_are_shared_and_default_to_one_frame(client):
         c.post("/mode", data={"mode": mode})
         html = c.get("/").text
         controls = html[html.index('id="quick_nudge"'):html.index('id="nudge_message"')]
-        assert controls.count("<button ") == 2
+        assert controls.count("<button ") == 3
         assert 'aria-label="Shift audio later by 40 ms">−</button>' in controls
         assert 'aria-label="Shift audio earlier by 40 ms">+</button>' in controls
+        assert controls.index('data-direction="earlier"') < controls.index('id="reset_after"') < controls.index("Shift by")
+        assert 'title="Reset to AutoSync\'s answer"' in controls
+        assert 'aria-label="Reset audio offset to AutoSync\'s answer" disabled>Reset</button>' in controls
         assert '<option value="40" selected>40 ms (1 frame)</option>' in controls
         assert re.findall(r'<option value="([^"]+)"', controls) == ["10", "20", "40", "80", "100", "250", "500", "1000", "custom"]
         assert 'min="1" max="5000" step="1"' in controls
@@ -129,7 +132,7 @@ def fake_install(tmp, tol_frames=2, theta=0.75):
 
 def clean_env(tmp, tool):
     env = {k: v for k, v in os.environ.items() if not k.startswith("AUTOSYNC_")}
-    env.update({"AUTOSYNC_TOOL": str(tool), "AUTOSYNC_WORK": str(tmp / "jobs"), "AUTOSYNC_PROBE": "0", "AUTOSYNC_DEV": "1",
+    env.update({"AUTOSYNC_TOOL": str(tool), "AUTOSYNC_WORK": str(tmp / "jobs"), "AUTOSYNC_PROBE": "0",
                 "PYTHONUNBUFFERED": "1"})
     return env
 
@@ -246,6 +249,7 @@ def test_run_gui_really_starts_and_answers(tmp_path):
         assert st == 200 and json.loads(body)["ready"] is True
         st, body = _get(url + "/")
         assert st == 200 and b'id="friendly_reason"' in body
+        assert b'value="developer" aria-pressed="false">Developer</button>' in body
     finally:
         proc.terminate()
         out = proc.communicate(timeout=20)[0]

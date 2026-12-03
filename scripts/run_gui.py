@@ -35,6 +35,7 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+from ipaddress import ip_address
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -192,6 +193,8 @@ def main(argv=None) -> int:
         say(f"Ports {args.port} to {args.port + PORT_TRIES - 1} are all busy. Close the other program that uses them, "
             f"or start with another port, for example:  --port 9000")
         return 2
+    if ip_address(sock.getsockname()[0]).is_loopback:
+        os.environ.setdefault("AUTOSYNC_DEV", "1")
     if args.port and port != args.port:
         say(f"Port {args.port} is busy, so AutoSync uses port {port}.")
     if args.host in ("0.0.0.0", "::"):

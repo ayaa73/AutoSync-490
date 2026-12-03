@@ -318,7 +318,6 @@ function show(data) {
   $("nudge_message").textContent = "";
   shiftStep.value = defaultShift;
   shiftCustom.value = "";
-  updateQuickControls();
   renderMedia(data);
   startTouch(data);
   if (DEVELOPER) showDeveloperResult(data);
@@ -334,8 +333,8 @@ function renderMedia(data, keepPlace = false) {
   $("videos").classList.toggle("hidden", !before && !after);
   $("vids").classList.remove("hidden");
   if (before && $("v_before").getAttribute("src") !== path("before.mp4")) $("v_before").src = path("before.mp4");
+  const video = $("v_after");
   if (after) {
-    const video = $("v_after");
     const next = `${path(after)}?v=${encodeURIComponent(data.version)}`;
     if (video.getAttribute("src") !== next) {
       const time = video.currentTime;
@@ -347,18 +346,25 @@ function renderMedia(data, keepPlace = false) {
       }, { once: true });
       video.src = next;
     }
+  } else if (video.hasAttribute("src")) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
   }
   const download = has("synced.mp4") ? "synced.mp4" : after;
   $("dl_synced").classList.toggle("hidden", !download);
   if (download) $("dl_synced").href = path(download) + "?download=true";
   $("quick_nudge").classList.toggle("hidden", !data.can_nudge);
+  canReset = data.can_reset;
+  updateQuickControls();
 }
 
-const quickButtons = [...$("quick_nudge").querySelectorAll("button")];
+const quickButtons = [...$("quick_nudge").querySelectorAll("button[data-direction]")];
+const resetAfter = $("reset_after");
 const shiftStep = $("shift_step"), shiftCustom = $("shift_custom");
 const defaultShift = shiftStep.value;
 const V = () => $("v_touch"), A = () => $("a_touch");
-let cur = 0, toolOff = 0, rendering = false;
+let cur = 0, toolOff = 0, rendering = false, canReset = false;
 
 function selectedShift() {
   if (shiftStep.value !== "custom") return Number(shiftStep.value);
@@ -371,6 +377,7 @@ function updateQuickControls() {
   $("shift_custom_field").hidden = !custom;
   $("shift_error").hidden = step !== null;
   shiftCustom.setAttribute("aria-invalid", String(step === null));
+  resetAfter.disabled = rendering || !canReset;
   for (const button of quickButtons) {
     button.disabled = rendering || step === null;
     const direction = button.dataset.direction;
@@ -461,6 +468,7 @@ quickButtons.forEach(button => button.addEventListener("click", () => {
   const step = selectedShift();
   if (step !== null) updateVideo(`nudge/${button.dataset.direction}?step_ms=${step}`, $("nudge_message"));
 }));
+resetAfter.addEventListener("click", () => updateVideo("reset", $("nudge_message")));
 shiftStep.addEventListener("change", () => {
   updateQuickControls();
   if (shiftStep.value === "custom") shiftCustom.focus();

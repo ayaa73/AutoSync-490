@@ -35,6 +35,7 @@ rep = {"match": "yes", "status": "auto", "offset_s": 2.0, "confidence": 0.93, "m
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOSYNC_DEV", "1")
     sn = tmp_path / "sn"
     (sn / "data").mkdir(parents=True)
     (sn / "detectors" / "s3fd" / "weights").mkdir(parents=True)
@@ -171,6 +172,28 @@ def test_user_output_keeps_editing_and_history_without_diagnostics(review_job):
     assert manual.status_code == 200 and manual.json()["edit"]["current_s"] == 3.0065
     assert not any(token in manual.text.lower() for token in PRIVATE_TERMS)
     assert c.get(f"{path}/media/synced.mp4").content == b"render 7"
+
+
+def test_flag_off_keeps_job_state_and_history_public_even_with_developer_cookie(review_job, monkeypatch):
+    from autosync.serving import app
+
+    c, jid, _ = review_job
+    path = f"/api/jobs/{jid}"
+    assert c.get("/dev").status_code == 200
+    assert c.get(path).json()["report"]["thresholds"]
+    assert c.get(path + "/files/report.json").status_code == 200
+    with app.JOBS.lock:
+        app.JOBS.jobs[jid]["names"]["video"] = "C:\\private\\clip.mp4"
+    monkeypatch.delenv("AUTOSYNC_DEV")
+    for query in ("", "?view=developer", "?view=forged"):
+        for endpoint in (path, "/api/jobs", "/api/jobs/active"):
+            response = c.get(endpoint + query, headers={"X-AutoSync-Mode": "developer"})
+            assert response.status_code == 200
+            assert not any(term in response.text for term in ("full_log", "thresholds", "report", "private"))
+        assert c.get(path + "/files/report.json" + query).status_code == 404
+    assert c.get("/api/jobs").json()[0]["names"]["video"] == "clip.mp4"
+    assert c.get("/dev").status_code == 404
+    assert c.post("/mode", data={"mode": "developer"}).status_code == 404
 
 
 def test_developer_mode_persists_and_includes_diagnostics_and_nudge_details(review_job):

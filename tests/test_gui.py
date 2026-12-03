@@ -103,7 +103,7 @@ def fake_install(tmp, tol_frames=2, theta=0.75):
 
 def clean_env(tmp, tool):
     env = {k: v for k, v in os.environ.items() if not k.startswith("AUTOSYNC_")}
-    env.update({"AUTOSYNC_TOOL": str(tool), "AUTOSYNC_WORK": str(tmp / "jobs"), "AUTOSYNC_PROBE": "0",
+    env.update({"AUTOSYNC_TOOL": str(tool), "AUTOSYNC_WORK": str(tmp / "jobs"), "AUTOSYNC_PROBE": "0", "AUTOSYNC_DEV": "1",
                 "PYTHONUNBUFFERED": "1"})
     return env
 

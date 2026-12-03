@@ -107,7 +107,8 @@ MODE_COOKIE = "autosync_mode"
 
 
 def _developer(request: Request) -> bool:
-    return request.cookies.get(MODE_COOKIE) == "developer" and request.headers.get("X-AutoSync-Mode") != "user"
+    return (cfg("AUTOSYNC_DEV", "") == "1" and request.cookies.get(MODE_COOKIE) == "developer"
+            and request.headers.get("X-AutoSync-Mode") != "user")
 
 
 def settings() -> Dict[str, str]:
@@ -581,9 +582,11 @@ def _job_summary(job: dict, developer: bool = False) -> dict:
     steps = job.get("steps", [])
     started = job.get("started")
     seconds = round(time.time() - started, 1) if started is not None and job["status"] == "running" else job.get("seconds")
+    names = {kind: str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+             for kind, name in job.get("names", {}).items()}
     return {"job_id": jid, "status": job["status"], "queue_position": waiting_position,
             "position": waiting_position + int(running) if waiting_position else (1 if job["status"] == "running" else None),
-            "names": job.get("names", {}), "sizes": job.get("sizes", {}), "created": job["created"],
+            "names": names, "sizes": job.get("sizes", {}), "created": job["created"],
             "started": started, "finished": job.get("finished"), "seconds": seconds,
             **({"current_step": dict(steps[-1]) if steps else None,
                 "last_log_at": job.get("last_log_at"), "error": job.get("error")} if developer else {})}
@@ -688,6 +691,8 @@ def _job_page(jid: Optional[str]) -> str:
 def select_mode(mode: str = Form(...), job: Optional[str] = Form(None)):
     if mode not in {"user", "developer"}:
         raise HTTPException(400, "Unknown mode")
+    if mode == "developer" and cfg("AUTOSYNC_DEV", "") != "1":
+        raise HTTPException(404, "Not found")
     response = RedirectResponse(_job_page(job), status_code=303)
     response.set_cookie(MODE_COOKIE, mode, max_age=365 * 24 * 60 * 60, httponly=True, samesite="lax")
     return response
@@ -701,7 +706,7 @@ def page(request: Request):
 
 @app.get("/dev", include_in_schema=False)
 def developer_page(job: Optional[str] = None):
-    return RedirectResponse(_job_page(job), status_code=303)
+    return select_mode("developer", job)
 
 
 @app.get("/dev/assets/diagnostics.js", include_in_schema=False)
@@ -750,6 +755,7 @@ def _gui_page(developer: bool) -> str:
         dev_badge='<span class="badge dev-badge">DEV</span>' if developer else "",
         user_pressed=str(not developer).lower(),
         developer_pressed=str(developer).lower(),
+        developer_hidden="" if cfg("AUTOSYNC_DEV", "") == "1" else " hidden",
         tab_group='role="group"' if developer else 'role="tablist"',
         sync_tab='aria-pressed="true"' if developer else 'role="tab" aria-selected="true"',
         saved_tab=saved_tab,

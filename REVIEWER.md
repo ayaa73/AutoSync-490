@@ -27,7 +27,7 @@ Docker image, the web page and the command line.
 |---|---|
 | User and problem, definition of success | `report/AutoSync_Final_Report_3Dec.pdf`, Sections 1 and 2 |
 | Current alternative (baselines) | Report Section 3; `src/autosync/baselines/gcc_phat.py`; `results/LOCKED_TEST_RESULTS_28Nov.md` |
-| ML design decision | Report Section 4; `results/C_experiments_not_adopted_26Nov.md`; `scripts/match_ablation.py`, `scripts/compare_models.py` |
+| ML design decision | Report Section 4; `results/C_experiments_not_adopted_26Nov.md`, `results/RESEARCH_LOG.md`; `scripts/match_ablation.py`, `scripts/compare_models.py` |
 | Data and test validity | Report Section 5; `src/autosync/data/splits.py`; `scripts/same_face_check.py`; `models/FREEZE.json` |
 | Measured user outcome | Report Section 6; `results/LOCKED_TEST_RESULTS_28Nov.md` |
 | Failure analysis | Report Section 7; `scripts/why_low_confidence.py`; `results/DEMO_V2_RESULTS_28Nov.md` |

@@ -329,30 +329,13 @@ function renderForce(data) {
   forced = !!data.forced;
   $("force_box").classList.toggle("hidden", !data.can_force && !forced);
   $("force_sync").classList.toggle("hidden", !data.can_force);
-  $("force_sync").disabled = false;
   $("force_message").textContent = "";
   $("force_warning").textContent = forced
     ? "Synced anyway: this audio most likely does not match this video. The result below is only a best guess."
     : "This audio most likely does not match this video. You can still sync it to the closest position found.";
 }
 
-$("force_sync").addEventListener("click", async () => {
-  const id = job;
-  if (!id) return;
-  $("force_sync").disabled = true;
-  $("force_message").textContent = "Making the video...";
-  try {
-    const reply = await request(`/api/jobs/${id}/force`, { method: "POST" });
-    if (job !== id) return;
-    renderForce(reply);
-    renderMedia(reply);
-    startTouch(reply);
-  } catch (err) {
-    if (job !== id) return;
-    $("force_message").textContent = err.message;
-    $("force_sync").disabled = false;
-  }
-});
+$("force_sync").addEventListener("click", () => updateVideo("force", $("force_message")));
 
 function renderMedia(data, keepPlace = false) {
   const path = name => `/api/jobs/${data.job_id}/media/${name}`;
@@ -454,8 +437,9 @@ async function updateVideo(endpoint, message, options = {}) {
   if (!id || rendering) return;
   rendering = true;
   updateQuickControls();
+  $("force_sync").disabled = true;
   $("t_make").disabled = true;
-  message.textContent = "Updating the video...";
+  message.textContent = endpoint === "force" ? "Making the video..." : "Updating the video...";
   try {
     const url = `/api/jobs/${id}/${endpoint}`;
     const deadline = performance.now() + 150000;
@@ -472,9 +456,10 @@ async function updateVideo(endpoint, message, options = {}) {
     if (job !== id) return;
     const updated = reply.media ? reply : await request(`/api/jobs/${id}`);
     if (job !== id) return;
+    if (endpoint === "force") renderForce(updated);
     renderMedia(updated, true);
     if (updated.edit) {
-      if ($("touch").classList.contains("hidden")) startTouch(updated);
+      if (endpoint === "force" || $("touch").classList.contains("hidden")) startTouch(updated);
       else {
         cur = updated.edit.current_s;
         showOff();
@@ -493,6 +478,7 @@ async function updateVideo(endpoint, message, options = {}) {
   } finally {
     rendering = false;
     updateQuickControls();
+    $("force_sync").disabled = false;
     $("t_make").disabled = false;
   }
 }

@@ -90,7 +90,7 @@ flowchart TB
   Q2 -- yes --> AUTO[AUTO, synced video]
   Q2 -- no --> Q3{Best face: confidence ≥ 0.823<br/>AND match probability ≥ 0.616?}
   Q3 -- yes --> AUTO
-  Q3 -- no --> Q4{Every face: match probability < 0.184?}
+  Q3 -- no --> Q4{Every face: match probability < 0.40?}
   Q4 -- yes --> NO[NO MATCH]
   Q4 -- no --> REV
 ```
@@ -99,7 +99,7 @@ flowchart TB
 |---|---|---|
 | `face_auto` (theta) | 0.823 | lowest confidence at which 95 % of automatic answers on Calib are within 2 frames = 80 ms (precision target 95 %) |
 | `face_match` (theta_match) | 0.616 | match probability that best separates right and wrong audio on Calib (balanced accuracy) |
-| `face_nomatch` (theta_nomatch) | 0.184 | at most 5 % of true pairs on Calib fall below it |
+| `face_nomatch` (theta_nomatch) | 0.40 | raised by hand on 3 Dec, after the final tests, to reject more wrong audio (it was 0.184: at most 5 % of true pairs on Calib below it). More right pairs are now rejected too |
 | `gcc_auto` | 0.968 | the 95 % precision threshold for the sound-to-sound route |
 
 This is **selective prediction with a reject option**: the system answers automatically only when the calibrated

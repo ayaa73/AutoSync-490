@@ -22,6 +22,8 @@ Endpoints
   GET  /api/jobs/active       running job summary (or null) and the queued job summaries in start order
   POST /api/jobs/{id}/cancel  stop a queued or running sync, remove its media and keep its history
   GET  /api/jobs/{id}/media/{name}   available previews and downloads under neutral names
+  POST /api/jobs/{id}/force   "Sync anyway" for a no-match result: renders the offset of the face with the highest
+                              match probability. The answer stays "no match" (rate limited like POST /api/sync)
   POST /api/jobs/{id}/nudge/{direction}   render the next version using an optional step_ms
   GET  /api/jobs/{id}/files/{name}   developer: download one output video (1_BEFORE_*, 2_AFTER_*, synced.mp4, 3_ADJUSTED_*)
                               or report.json
@@ -634,6 +636,19 @@ def _original_offset(job: dict) -> Optional[float]:
     return (job.get("report") or {}).get("offset_s")
 
 
+def _best_guess(job: dict) -> Optional[float]:
+    """The offset of the face track with the highest match probability, for "Sync anyway" on a no-match result."""
+    report = job.get("report") or {}
+    if report.get("status") != "no_match":
+        return None
+    tracks = [t for t in report.get("tracks") or []
+              if isinstance(t.get("tau_s"), (int, float)) and isinstance(t.get("match_p"), (int, float))]
+    if not tracks:
+        return None
+    tau = float(max(tracks, key=lambda t: t["match_p"])["tau_s"])
+    return round(tau, 4) if abs(tau) <= MAX_SHIFT_S else None       # also refuses NaN
+
+
 def _job_payload(job: dict, developer: bool = False) -> dict:
     out = Path(job["dir"]) / "out"
     with JOBS.lock:
@@ -644,7 +659,10 @@ def _job_payload(job: dict, developer: bool = False) -> dict:
             media = _preview_files(job)
             result = {"job_id": job["id"], "status": "done", "outcome": {"badge": badge, "title": title, "reason": reason},
                       "media": list(media), "can_nudge": "after.mp4" in media and bool(job.get("video") and job.get("audio")),
-                      "version": job.get("media_revision", "original")}
+                      "version": job.get("media_revision", "original"),
+                      "forced": bool(job.get("forced")),
+                      "can_force": (not job.get("forced") and _best_guess(job) is not None
+                                    and bool(job.get("video") and job.get("audio")))}
             original = _original_offset(job) or 0
             current = (job.get("adjusted") or {}).get("offset_s", original)
             result["can_reset"] = result["can_nudge"] and current != original
@@ -678,7 +696,7 @@ DECISION_RULE = [
     "review (a person checks, with the best guess and the +/- buttons): everything in between, and when two faces, "
     "or a face and the camera sound, give offsets more than 2 frames (80 ms) apart",
     "face_auto is set on the Calib split so that 95 % of automatic answers are within {window} "
-    "(the window of error); face_nomatch so that at most 5 % of true pairs fall below it",
+    "(the window of error); face_nomatch was raised by hand after the final tests, to reject more wrong audio",
 ]
 
 
@@ -1070,12 +1088,40 @@ def job_reset(request: Request, jid: str):
             return _job_payload(job, _developer(request))
 
 
-def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
-    """Render under the job's adjustment lock and publish only the completed video."""
-    out = Path(job["dir"]) / "out"
-    dst = out / f"3_ADJUSTED_by_hand_{offset_s:+.{digits}f}s.mp4"
-    revision = uuid.uuid4().hex
-    pending = out / f".render-{revision}.mp4"
+@app.post("/api/jobs/{jid}/force")
+def job_force(request: Request, jid: str):
+    """"Sync anyway": the person asks to see a no-match pair synced at the best guess. The decision is not changed
+    (still "no match", no synced.mp4 from the tool); the best guess becomes the starting point of the +/- controls."""
+    job = _job_or_404(jid)
+    _done_or_409(job)
+    lock = job.setdefault("_adjust_lock", threading.Lock())
+    if not lock.acquire(blocking=False):
+        raise HTTPException(409, "A video update is in progress.", headers={"Retry-After": "1"})
+    try:
+        if job.get("forced"):
+            return _job_payload(job, _developer(request))
+        target = _best_guess(job)
+        if target is None or not (job.get("video") and job.get("audio")):
+            raise HTTPException(409, "This result cannot be synced anyway.")
+        _rate_limit(request)
+        out = Path(job["dir"]) / "out"
+        _render_video(job, target, out / f"2_AFTER_tool_moved_audio_{target:+.3f}s_forced_NO_MATCH.mp4")
+        with JOBS.lock:
+            if JOBS.jobs.get(job["id"]) is not job:
+                raise HTTPException(404, "No such job")
+            job.pop("adjusted", None)                      # a hand-made version from before gives way to the guess
+            job.update(forced=True, original_offset_s=target, media_revision=uuid.uuid4().hex)
+            JOBS._write_log(job, f"synced anyway (no match): offset {target:+.3f} s")
+            JOBS._save(job)
+        _remove_old_adjustments(job)
+        return _job_payload(job, _developer(request))
+    finally:
+        lock.release()
+
+
+def _render_video(job: dict, offset_s: float, dst: Path):
+    """The job's picture + its audio file moved by offset_s; dst appears only when it is complete."""
+    pending = dst.parent / f".render-{uuid.uuid4().hex}.mp4"
     try:
         duration = (ffprobe(Path(job["audio"])) or {}).get("duration") if offset_s > 0 else None
         if duration is not None and offset_s >= duration:
@@ -1093,6 +1139,14 @@ def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
         raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
     finally:
         pending.unlink(missing_ok=True)
+
+
+def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
+    """Render under the job's adjustment lock and publish only the completed video."""
+    out = Path(job["dir"]) / "out"
+    dst = out / f"3_ADJUSTED_by_hand_{offset_s:+.{digits}f}s.mp4"
+    revision = uuid.uuid4().hex
+    _render_video(job, offset_s, dst)
     tool = _original_offset(job)
     adjusted = {"offset_s": offset_s, "tool_offset_s": tool,
                 "change_s": None if tool is None else round(offset_s - float(tool), 3), "file": dst.name}

@@ -598,3 +598,55 @@ def test_sound_cleaner_setting_reaches_the_tool(client, monkeypatch):
     assert c.get("/api/info").json()["sound_cleaner"] == "dfn"
     r = c.post("/api/sync", files={"video": ("a.mp4", b"v", "video/mp4"), "audio": ("b.wav", b"a", "audio/wav")})
     assert wait(c, r.json()["job_id"])["report"]["sound_cleaner"] == "dfn"
+
+
+def no_match_job(client, monkeypatch, tracks):
+    from autosync.serving import app
+
+    c, tmp = client
+    tool = tmp / "fake_tool.py"
+    tool.write_text(tool.read_text().replace(
+        '(out / "report.json").write_text',
+        'for p in list(out.glob("2_AFTER_*")) + [out / "synced.mp4"]: p.unlink()\n'
+        'rep = {"match": "no", "status": "no_match", "offset_s": None, "confidence": 0.03, "tracks": ' + repr(tracks) + '}\n'
+        '(out / "report.json").write_text'
+    ))
+    jid = c.post("/api/sync", files={"video": ("a.mp4", b"vid"), "audio": ("b.wav", b"aud")}).json()["job_id"]
+    assert wait(c, jid)["status"] == "done"
+    rendered = []
+
+    def render(_video, _audio, shift, dest):
+        rendered.append(shift)
+        dest.write_bytes(b"render")
+
+    monkeypatch.setattr(app, "shift_and_mux", render)
+    c.cookies.clear()                                                # the User page
+    return c, f"/api/jobs/{jid}", rendered
+
+
+def test_sync_anyway_uses_the_best_match_and_stays_no_match(client, monkeypatch):
+    tracks = [{"track": 0, "tau_s": -0.5, "match_p": 0.1}, {"track": 1, "tau_s": 1.457, "match_p": 0.362}]
+    c, path, rendered = no_match_job(client, monkeypatch, tracks)
+    b = c.get(path).json()
+    assert b["can_force"] and not b["forced"] and "after.mp4" not in b["media"] and not rendered
+    b = c.post(path + "/force").json()
+    assert rendered == [1.457]
+    assert b["forced"] and not b["can_force"] and b["outcome"]["badge"] == "No match"
+    assert "after.mp4" in b["media"] and "synced.mp4" not in b["media"]
+    assert b["edit"] == {"original_s": 1.457, "current_s": 1.457} and b["can_nudge"] and not b["can_reset"]
+    assert c.post(path + "/force").status_code == 200 and rendered == [1.457]      # a second press renders nothing
+    assert c.post(path + "/nudge/earlier").json()["can_reset"]
+    assert c.post(path + "/reset").json()["edit"]["current_s"] == 1.457
+
+
+def test_sync_anyway_is_refused_without_a_face(client, monkeypatch):
+    c, path, rendered = no_match_job(client, monkeypatch, [])
+    assert not c.get(path).json()["can_force"]
+    assert c.post(path + "/force").status_code == 409 and not rendered
+
+
+def test_sync_anyway_is_refused_for_other_answers(review_job):
+    c, job, rendered = review_job
+    assert not c.get(f"/api/jobs/{job}").json()["can_force"]
+    assert c.post(f"/api/jobs/{job}/force").status_code == 409 and not rendered
+

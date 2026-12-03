@@ -318,10 +318,41 @@ function show(data) {
   $("nudge_message").textContent = "";
   shiftStep.value = defaultShift;
   shiftCustom.value = "";
+  renderForce(data);
   renderMedia(data);
   startTouch(data);
   if (DEVELOPER) showDeveloperResult(data);
 }
+
+let forced = false;
+function renderForce(data) {
+  forced = !!data.forced;
+  $("force_box").classList.toggle("hidden", !data.can_force && !forced);
+  $("force_sync").classList.toggle("hidden", !data.can_force);
+  $("force_sync").disabled = false;
+  $("force_message").textContent = "";
+  $("force_warning").textContent = forced
+    ? "Synced anyway: this audio most likely does not match this video. The result below is only a best guess."
+    : "This audio most likely does not match this video. You can still sync it to the closest position found.";
+}
+
+$("force_sync").addEventListener("click", async () => {
+  const id = job;
+  if (!id) return;
+  $("force_sync").disabled = true;
+  $("force_message").textContent = "Making the video...";
+  try {
+    const reply = await request(`/api/jobs/${id}/force`, { method: "POST" });
+    if (job !== id) return;
+    renderForce(reply);
+    renderMedia(reply);
+    startTouch(reply);
+  } catch (err) {
+    if (job !== id) return;
+    $("force_message").textContent = err.message;
+    $("force_sync").disabled = false;
+  }
+});
 
 function renderMedia(data, keepPlace = false) {
   const path = name => `/api/jobs/${data.job_id}/media/${name}`;
@@ -353,6 +384,7 @@ function renderMedia(data, keepPlace = false) {
   }
   const download = has("synced.mp4") ? "synced.mp4" : after;
   $("dl_synced").classList.toggle("hidden", !download);
+  $("dl_synced").textContent = data.forced ? "Download the forced sync (probably wrong)" : "Download the synced video";
   if (download) $("dl_synced").href = path(download) + "?download=true";
   $("quick_nudge").classList.toggle("hidden", !data.can_nudge);
   canReset = data.can_reset;
@@ -393,7 +425,7 @@ function startTouch(data) {
   V().src = `/api/jobs/${data.job_id}/media/before.mp4`;
   A().dataset.fallback = `/api/jobs/${data.job_id}/audio`;
   A().src = A().dataset.fallback + "?direct=true";
-  $("t_status").textContent = data.outcome.badge === "No match"
+  $("t_status").textContent = data.outcome.badge === "No match" && !data.forced
     ? "AutoSync found no match, so the start point is 0 s (the audio as given)." : "";
   showOff();
   $("touch").classList.remove("hidden");
@@ -404,7 +436,8 @@ function showOff() {
   $("t_off").textContent = sgn(cur);
   const change = cur - toolOff;
   const note = Math.abs(change) < 5e-4
-    ? "AutoSync's answer (no change)" : `changed by ${sgn(change)} from AutoSync's ${sgn(toolOff)}`;
+    ? (forced ? "AutoSync's best guess (no match)" : "AutoSync's answer (no change)")
+    : `changed by ${sgn(change)} from AutoSync's ${sgn(toolOff)}`;
   $("t_change").textContent = note + (DEVELOPER ? developerAdjustmentNote(cur) : "");
 }
 

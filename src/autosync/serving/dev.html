@@ -49,6 +49,11 @@
   <section id="result" class="card result-card hidden" aria-label="Sync decision" aria-live="polite">
     <div class="row"><span id="badge" class="badge"></span><strong id="headline"></strong></div>
     <p class="note" id="friendly_reason"></p>
+    <div class="hidden" id="force_box">
+      <p class="err" id="force_warning" role="status"></p>
+      <button type="button" class="ghost" id="force_sync">Sync anyway</button>
+      <p class="note" id="force_message" role="status"></p>
+    </div>
     <dl>
       <dt>Same recording?</dt><dd id="r_match"></dd>
       <dt>Offset</dt><dd id="r_offset"><strong class="metric"></strong><span></span></dd>

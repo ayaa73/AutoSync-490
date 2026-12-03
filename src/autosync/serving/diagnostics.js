@@ -243,8 +243,8 @@ function showRule(r) {
   });
   const ms = windowMs(r);
   $("rule_why").textContent = `AUTO is set so that 95 % of automatic answers on the Calib split are within ${isNum(ms) ? winText(ms) : "the window of error"}. ` +
-    "NO MATCH is set so that at most 5 % of true pairs fall below it. A REVIEW answer still gives the best guess, " +
-    "which you can correct below.";
+    "The NO MATCH line was raised by hand after the final tests, to reject more wrong audio. A REVIEW answer still " +
+    "gives the best guess, which you can correct below.";
 }
 
 function setTouchWindow(r) {

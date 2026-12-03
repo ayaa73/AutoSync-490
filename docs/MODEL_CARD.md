@@ -56,6 +56,9 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
   (b) within 80 ms not lower than the old run's .977 by more than one case did not pass (.932). The cause is two cases that are
   not about the line: a 4-face clip where no face clearly matches (the guess flipped to another face) and a clip that is itself
   about 80 ms off (79.8 -> 80.2 ms). Reported as failed, not loosened.
+- **Changed after the locked tests (3 Dec):** the no-match line was raised by hand from 0.184 to **0.40** after a wrong audio
+  scored 0.362 and went to review. Chosen from that one example, not refitted on Calib. The locked results below used 0.184.
+  A higher line rejects more wrong audio and also more right pairs. The page offers **Sync anyway** on a no-match result.
 - **Locked test results (run once on the frozen system, 28 Nov 2026; mean over the six mode x level cells, within 80 ms, with the +16.7 ms timing fix):**
 
   | Locked set | Face model | SyncNet alone | Validation counterpart |

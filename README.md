@@ -116,8 +116,8 @@ Choose a step under AFTER and press minus or plus to render a new video, or use 
 render one with **Make this version**. Select **Developer** in the sidebar for scores, decision details,
 the console log, the JSON report, and model settings. The server remembers the selection in a browser cookie.
 On the local GUI, open `/mode?set=dev` or `/mode?set=user` to select a mode directly, or `/mode` to toggle.
-The launcher enables Developer mode on loopback by default. For a network-facing deployment, the toggle is
-available when the server is started with `AUTOSYNC_DEV=1`.
+The launcher enables Developer mode on loopback by default. When starting the server directly, set
+`AUTOSYNC_DEV=1` to enable Developer mode.
 
 **The three answers:**
 - **AUTO**: AutoSync is sure enough; the audio is moved and the synced video is ready to download.

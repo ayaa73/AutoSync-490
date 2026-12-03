@@ -103,6 +103,7 @@ ROOT = Path(__file__).resolve().parents[3]
 GUI = Path(__file__).resolve().parent
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".mpg", ".mpeg", ".3gp"}
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mov", ".webm", ".amr"}
+FFMPEG_MISSING = "FFmpeg is missing from the server. Install FFmpeg and add it to PATH, then try again."
 
 
 def cfg(name: str, default: str) -> str:
@@ -838,6 +839,8 @@ async def sync(request: Request,
         await _save(video, vpath, float(s["max_mb"]))
         await _save(audio, apath, float(s["max_mb"]))
         if probe_state()["upload_checks"]:
+            if not developer and shutil.which("ffmpeg") is None:
+                raise HTTPException(503, FFMPEG_MISSING)
             await run_in_threadpool(check_upload, vpath, "video", lim["max_seconds"])
             await run_in_threadpool(check_upload, apath, "audio", lim["max_seconds"])
     except HTTPException:
@@ -956,6 +959,8 @@ def job_audio(jid: str, direct: bool = False):
         if not dst.is_file():
             try:
                 browser_audio(job["audio"], dst)
+            except FileNotFoundError as exc:
+                raise HTTPException(503, FFMPEG_MISSING) from exc
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 dst.unlink(missing_ok=True)
                 raise HTTPException(422, "this audio file cannot be converted for the preview")
@@ -977,7 +982,7 @@ def job_adjust(request: Request, jid: str,
     try:
         _rate_limit(request)
         if not (abs(offset_s) <= MAX_SHIFT_S):       # also refuses NaN
-            raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
+            raise HTTPException(400, f"Choose an audio shift between -{MAX_SHIFT_S:g} and +{MAX_SHIFT_S:g} seconds.")
         target = round(offset_s, 4)
         digits = 3 if target == round(target, 3) else 4
         updated = _render_adjustment(job, target, digits)
@@ -1012,8 +1017,18 @@ def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
     revision = uuid.uuid4().hex
     pending = out / f".render-{revision}.mp4"
     try:
-        shift_and_mux(job["video"], job["audio"], offset_s, pending)
+        duration = (ffprobe(Path(job["audio"])) or {}).get("duration") if offset_s > 0 else None
+        if duration is not None and offset_s >= duration:
+            run_media(["ffmpeg", "-y", "-v", "error", "-i", job["video"], "-f", "lavfi", "-i",
+                       "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0",
+                       "-c:v", "copy", "-c:a", "aac", "-shortest", str(pending)])
+        else:
+            shift_and_mux(job["video"], job["audio"], offset_s, pending)
         pending.replace(dst)
+    except FileNotFoundError as exc:
+        if shutil.which("ffmpeg") is None:
+            raise HTTPException(503, FFMPEG_MISSING) from exc
+        raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
     finally:

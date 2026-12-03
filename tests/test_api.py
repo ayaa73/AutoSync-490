@@ -309,6 +309,35 @@ def _real_media(tmp):
     return v.read_bytes(), a.read_bytes()
 
 
+def test_user_accepts_silent_video_and_preserves_large_offset(client, monkeypatch):
+    c, tmp = client
+    video, audio = _real_media(tmp)
+    c.cookies.clear()
+    monkeypatch.setenv("AUTOSYNC_PROBE", "1")
+    files = {"video": ("silent.mp4", video), "audio": ("track.wav", audio)}
+    response = c.post("/api/sync", files=files)
+    assert response.status_code == 202
+    jid = response.json()["job_id"]
+    wait(c, jid)
+    path = f"/api/jobs/{jid}/adjust"
+    result = c.post(path, data={"offset_s": "11"})
+    assert result.status_code == 200 and result.json()["offset_s"] == 11
+    assert abs(_duration(tmp / "jobs" / jid / "out" / result.json()["file"]) - 2.0) < .15
+    invalid = c.post(path, data={"offset_s": "601"})
+    assert invalid.status_code == 400 and "-600 and +600 seconds" in invalid.json()["detail"]
+
+
+def test_user_message_identifies_missing_ffmpeg(client, monkeypatch):
+    from autosync.serving import app
+
+    c, _ = client
+    c.cookies.clear()
+    monkeypatch.setenv("AUTOSYNC_PROBE", "1")
+    monkeypatch.setattr(app.shutil, "which", lambda name: name if name == "ffprobe" else None)
+    response = c.post("/api/sync", files={"video": ("clip.mp4", b"vid"), "audio": ("clip.wav", b"aud")})
+    assert response.status_code == 503 and "FFmpeg is missing" in response.json()["detail"]
+
+
 def _duration(path):
     import subprocess
     p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],

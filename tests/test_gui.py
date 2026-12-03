@@ -299,6 +299,8 @@ def test_customer_adjusts_and_downloads_the_current_video(tmp_path):
                 calls.append(float(offset))
                 if len(calls) == 1:
                     route.fulfill(status=422, json={"message": "Couldn’t export this MP4."})
+                elif len(calls) == 2:
+                    route.fulfill(status=409, headers={"Retry-After": "1"}, json={"code": "export_busy"})
                 else:
                     route.fulfill(json={"shift_ms": round(float(offset) * 1000), "render": f"{len(calls):032x}"})
 
@@ -350,7 +352,7 @@ def test_customer_adjusts_and_downloads_the_current_video(tmp_path):
             with page.expect_download() as download:
                 page.get_by_role("button", name="Try again").click()
             assert download.value.suggested_filename == "synced-video.mp4"
-            assert calls == pytest.approx([0.08, 0.08])
+            assert calls == pytest.approx([0.08, 0.08, 0.08])
             with page.expect_download() as download:
                 page.get_by_role("button", name="Get report").click()
             report = download.value.path().read_text(encoding="utf-8")

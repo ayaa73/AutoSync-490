@@ -1,6 +1,46 @@
 # GUI reliability review
 
-**Verdict: NOT READY.** The customer interface and its normal API responses are simpler, and the branch handles several invalid inputs and expires old job folders more reliably. However, the developer-data restriction can be bypassed by changing the job API query, and the restart and concurrent-export checks do not meet the acceptance criteria. This review does not authorize a merge into `main`.
+## Fixes and retest
+
+**Verdict: RELIABLE AND NOT SLOWER** with FFmpeg 8.0.1 and the generated browser timing fixtures.
+
+The fixes branch starts at review commit `5225f56`. The paired baseline is `main` at `339ff8e`.
+
+| Finding | Change and regression coverage |
+| --- | --- |
+| Developer diagnostics | Job status returns the customer payload with developer mode off, including omitted and forged views. Raw reports require developer mode. The API test checks these cases and confirms that the developer view and report work with the flag on. |
+| Child processes | The server supervises estimator, preview, export, and saved-run FFmpeg processes through a lifetime pipe. A Windows Job Object terminates descendants when the supervisor exits. POSIX uses a process group. A Windows regression test launched an FFmpeg grandchild and confirmed that it stopped when the worker was killed. |
+| Concurrent exports | A busy response includes `Retry-After`, and both dashboards retry the requested offset. Busy retries leave the rate-limit budget available for accepted exports. The ordered 50-request burst test retries the latest offset and verifies that the published file and offset are both +490 ms. |
+| Preview startup | Customer previews stream PCM WAV directly with byte ranges. Other input formats retain AAC conversion, and the browser starts video playback while audio loads. The API test verifies that a PCM byte-range request bypasses conversion. |
+| Compatibility | Silent video with a separate recording is accepted. The API preserves requested shifts within ±600 seconds, including shifts longer than the clip. Customer errors give a specific offset range and identify missing FFmpeg. |
+| Customer assets | Both pages declare a favicon. Developer decision selectors live in the developer page and network errors use customer-facing copy. A test checks both page declarations and the shared asset contents. |
+
+### Paired preview readiness
+
+Measured five trials at each duration in headless Edge with real HTTP, generated H.264 and 48 kHz mono PCM WAV, and the same fake estimator on both builds. The measurement starts at HTTP 202 and ends when After plays. On the candidate, the separate audio also had to be playable. This measures serving and browser playback with a fixed estimator. The first timing run was aborted after the harness waited indefinitely for a media event. The completed rerun used a bounded wait and verified that the candidate's audio element was playing.
+
+| Clip | Main median (range) | Fixes median (range) |
+| --- | --- | --- |
+| 10 s | 2.068 s (2.052–2.072) | 1.104 s (1.095–1.141) |
+| 60 s | 2.066 s (2.055–2.071) | 1.114 s (1.101–1.127) |
+| 300 s | 2.062 s (2.061–2.075) | 1.168 s (1.163–1.179) |
+
+**Speed gate passed** for the 60 s and 300 s fixtures.
+
+### Functional checks
+
+- `python -m compileall -q src scripts tests` passed on the candidate and baseline. The focused candidate API and process run passed all 22 tests with Python 3.11.9 and FFmpeg 9.1.
+- `python -m pytest -q -rs --tb=short` with FFmpeg 8.0.1 finished with **312 passed, 6 skipped** on the candidate. On the baseline, **297 passed, 1 failed, 8 skipped**. The baseline failure was the saved-run test on Windows symlink error 1314. The six common skips require matplotlib, pandas, librosa, or Node.js. The baseline also skipped two browser tests because bundled Chromium was absent. The candidate ran its browser tests in Edge. A follow-up test run after supervising saved-run FFmpeg passed all 24 selected API, process, and tool tests.
+- Real Uvicorn with `AUTOSYNC_DEV=1` served `/` and `/dev` without a password. Four Edge runs covered 360 px and 1280 px in light and dark. Each showed all five active steps, played both videos, applied 20 ms and 100 ms nudges, reset, and downloaded the MP4 and HTML report. There were zero console errors, external requests, or horizontal overflows in these four runs.
+- Ten parallel uploads completed in 3.11 s. All 100 preview range, export, and download cycles completed in 26.38 s. The Uvicorn worker's sampled RSS went from 51.46 to 51.44 MiB, Windows handles from 268 to 216, and open files remained at three. These measurements cover one bounded run.
+- Silent, rotated, variable-frame-rate, and 300 s clips produced readable H.264/AAC exports with matching stream durations. Rotation remained 90°. Offset measurements for the 10 s cases were within 2 ms of ±370 ms. The API preserved +11 s on a 10 s clip and produced silence beyond the recording. A 0.5 s upload still returned 400 under the existing minimum duration.
+- Docker was unavailable. The checkout had no tracked sample video/audio pair or installed external SyncNet assets. Real-estimator parity and real-estimator timing were not run.
+
+The original ad hoc helpers were absent from the temporary directory. The retest used the committed pytest coverage and replacement local Uvicorn, FFmpeg, and Playwright checks. The first full candidate run on FFmpeg 9.1 finished with 300 passed, 12 failed, and 6 skipped. All 12 failures traced to the existing augmentation decode command in the video, evaluation, and training tests. A standalone FFmpeg 9.1 probe confirmed that it rejects the command's `-vsync` option. FFmpeg 8.0.1 matches the original review toolchain.
+
+## Original review of `gui-reliability`
+
+**Historical verdict: NOT READY.** The customer interface and its normal API responses are simpler, and the branch handles several invalid inputs and expires old job folders more reliably. However, the developer-data restriction can be bypassed by changing the job API query, and the restart and concurrent-export checks do not meet the acceptance criteria. This review does not authorize a merge into `main`.
 
 ## Scope and setup
 

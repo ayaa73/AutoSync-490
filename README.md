@@ -55,7 +55,7 @@ enough that at most 5 % of true pairs fall below it. After any answer the user c
 | `tests/` | automated tests on synthetic data (no licensed media) |
 | `Dockerfile`, `docker/` | the API image |
 
-No media, faces, audio, crops or model weights are in this repository (`.gitignore`).
+No media, faces, audio or crops are in this repository (`.gitignore`). The small trained head and the calibrator are in `models/` (SHA-256 in `models/SHA256SUMS` and `models/FREEZE.json`).
 
 ---
 
@@ -143,12 +143,12 @@ Open <http://localhost:8000>, choose a video and the audio file, and press **Syn
 result and offers the **BEFORE** and **AFTER** previews and downloads when available. Uploads are deleted
 after 6 hours or with "Delete my files now".
 
-**Sound cleaner (optional, under evaluation, 21-22 Nov, Aya).** `AUTOSYNC_ENHANCE=dfn` (tool: `--enhance dfn`) cleans the
+**Sound cleaner (optional, evaluated and NOT adopted in the frozen tool, 21-22 Nov, Aya; see `results/C_experiments_not_adopted_26Nov.md`, row 20e).** `AUTOSYNC_ENHANCE=dfn` (tool: `--enhance dfn`) cleans the
 separate audio with the pretrained DeepFilterNet 3 before SyncNet embeds it (test-time speech enhancement; its own
 15 ms delay is measured and corrected; the GCC-PHAT path keeps the raw sound). Install: `pip install dfnstream-py
 nara_wpe loguru appdirs icecream` (dfnstream-py wraps the DeepFilterNet3 C runtime; the official package cannot be
-built on Python 3.13). It needs the confidence file fitted WITH the cleaner (notebook step 20e-A); whether it is part
-of the frozen tool is decided by steps 20e-B/C. Code: `src/autosync/augment/enhance.py`, check: `scripts/enhance_check.py`.
+built on Python 3.13). It needs the confidence file fitted WITH the cleaner (notebook step 20e-A). It is switched off in the frozen tool
+(`models/FREEZE.json`: `"enhance": "none"`). Code: `src/autosync/augment/enhance.py`, check: `scripts/enhance_check.py`.
 
 NVIDIA GPU: `docker build --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124 -t autosync .` and
 `docker run --gpus all ...`.
@@ -327,9 +327,9 @@ face) is the main weakness. Three seeds give a standard deviation <= 0.005 in ev
 * The offset is found reliably on clear faces; with heavy noise and a small, compressed or hidden face and no camera
   sound (VID C2) it is right only about 13 % of the time, so the tool sends such files to manual review.
 * On phone videos the confidence is often below the auto threshold, so many correct answers still come as "review".
-  Step 20h tries a confidence model with one more input (does the face model's offset agree with SyncNet-alone's
-  offset?), fitted on Calib with real-life clips (`scripts/fit_confidence.py --features m1_agree`), and keeps it only
-  if Val shows more automatic answers at ≥ 95 % precision (`scripts/compare_confidence.py`).
+  Step 20h tried a confidence model with one more input (does the face model's offset agree with SyncNet-alone's
+  offset?), fitted on Calib with real-life clips (`scripts/fit_confidence.py --features m1_agree`), and was not kept
+  (results/C_experiments_not_adopted_26Nov.md, row 20h): the frozen tool uses the single calibrator in `models/`.
 * One face must be the person speaking in the audio; a voice-over, dubbing or music video is out of scope.
 * Faces are found by SyncNet's S3FD detector; very small faces (< 40 px) are ignored.
 

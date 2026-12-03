@@ -72,7 +72,6 @@ import os
 import logging
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -80,6 +79,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Dict, Optional
@@ -90,8 +90,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool     # (FastAPI's own dependency) ffprobe off the event loop
 
 from autosync import constants as C
-from autosync.media import MAX_SHIFT_S, browser_audio, shift_and_mux
+from autosync import media
+from autosync.media import MAX_SHIFT_S
 from autosync.serving import results as saved
+from autosync.serving.process import run_media, start_media
+
+browser_audio = partial(media.browser_audio, runner=run_media)
+shift_and_mux = partial(media.shift_and_mux, runner=run_media)
 
 ROOT = Path(__file__).resolve().parents[3]
 GUI = Path(__file__).resolve().parent
@@ -234,18 +239,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _stop_tree(process: subprocess.Popen):
-    if os.name == "nt":
-        if process.poll() is None:
-            stop = subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=10
-            )
-            if stop.returncode and process.poll() is None:
-                raise OSError("Windows could not stop the sync process tree")
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    process.stdin.close()
     process.wait(timeout=10)
 
 
@@ -458,10 +452,9 @@ class Jobs:
         job["status"], job["started"] = "running", time.time()
         self._save(job)
         env = {**os.environ, "TMP": str(temp), "TEMP": str(temp), "TMPDIR": str(temp)}
-        process = subprocess.Popen(
+        process = start_media(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-            cwd=str(ROOT), bufsize=1, env=env, start_new_session=os.name != "nt",
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            cwd=str(ROOT), bufsize=1, env=env,
         )
         self.processes[job["id"]] = process
         return process
@@ -505,6 +498,7 @@ class Jobs:
                         LOGGER.exception("Could not stop failed AutoSync job %s", job["id"])
                     self._record_failure(job, exc)
         finally:
+            process.stdin.close()
             with self.lock:
                 self.processes.pop(job["id"], None)
 
@@ -953,7 +947,7 @@ def job_audio(jid: str):
         if not dst.is_file():
             try:
                 browser_audio(job["audio"], dst)
-            except RuntimeError:
+            except (OSError, RuntimeError, subprocess.SubprocessError):
                 raise HTTPException(422, "this audio file cannot be converted for the preview")
     return FileResponse(dst, media_type="audio/mp4")
 
@@ -1005,7 +999,7 @@ def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
     try:
         shift_and_mux(job["video"], job["audio"], offset_s, pending)
         pending.replace(dst)
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
     finally:
         pending.unlink(missing_ok=True)
@@ -1118,7 +1112,7 @@ def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
                 shift_and_mux(video, audio, float(rep["offset_s"]),
                               out / f"2_AFTER_tool_moved_audio_{float(rep['offset_s']):+.3f}s_{label}.mp4")
             log.append("made the BEFORE / AFTER videos for this run")
-        except RuntimeError:
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             log.append("could not make the BEFORE / AFTER videos for this run")
     for k in ("video", "audio", "synced_video", "before_video", "after_video"):
         if isinstance(rep.get(k), str):

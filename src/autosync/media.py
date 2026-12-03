@@ -26,18 +26,18 @@ def audio_filter(tau_s: float) -> str:
     return f"adelay={int(round(-tau_s * 1000))}:all=1,apad"
 
 
-def shift_and_mux(video, audio, tau_s: float, dst):
+def shift_and_mux(video, audio, tau_s: float, dst, *, runner=run):
     """Original video picture + the audio file moved by tau_s (any audio format ffmpeg reads)."""
     base = ["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
             "-af", audio_filter(tau_s), "-shortest", "-c:a", "aac", "-b:a", "192k"]
     try:
-        run(base + ["-c:v", "copy", str(dst)])
+        runner(base + ["-c:v", "copy", str(dst)])
     except RuntimeError:                      # video codec not allowed in mp4: re-encode
-        run(base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(dst)])
+        runner(base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(dst)])
     return Path(dst)
 
 
-def browser_audio(src, dst):
+def browser_audio(src, dst, *, runner=run):
     """A copy of the audio file every browser can play (AAC in .m4a), for the live +/- preview."""
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "128k", str(dst)])
+    runner(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "128k", str(dst)])
     return Path(dst)

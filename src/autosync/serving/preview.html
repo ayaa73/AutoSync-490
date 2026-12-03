@@ -7,8 +7,34 @@
       <div id="after_box">
         <p class="vt">AFTER</p>
         <video id="v_after" controls preload="metadata"></video>
-        <div class="row job-actions" id="quick_nudge" role="group" aria-label="Move the audio">
-          <!-- nudge buttons -->
+        <div id="quick_nudge" class="job-actions" role="group" aria-label="Move the audio" aria-describedby="quick_nudge_hint">
+          <div class="row">
+            <div class="quick-nudge-buttons">
+              <button type="button" class="ghost" data-direction="later" aria-label="Shift audio later by 40 ms">−</button>
+              <button type="button" class="ghost" data-direction="earlier" aria-label="Shift audio earlier by 40 ms">+</button>
+            </div>
+            <label class="shift-field" for="shift_step">
+              Shift by
+              <select id="shift_step">
+                <option value="10">10 ms</option>
+                <option value="20">20 ms</option>
+                <option value="40" selected>40 ms (1 frame)</option>
+                <option value="80">80 ms (2 frames)</option>
+                <option value="100">100 ms</option>
+                <option value="250">250 ms</option>
+                <option value="500">0.5 s</option>
+                <option value="1000">1 s</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            <label id="shift_custom_field" class="shift-field" for="shift_custom" hidden>
+              Custom (ms)
+              <input id="shift_custom" type="number" inputmode="numeric" min="1" max="5000" step="1"
+                     required aria-describedby="shift_error">
+            </label>
+          </div>
+          <p id="quick_nudge_hint" class="note">− audio later / + audio earlier</p>
+          <p id="shift_error" class="note err" role="status" hidden>Enter a whole number from 1 to 5000 ms.</p>
         </div>
         <p id="nudge_message" class="note" role="status"></p>
       </div>

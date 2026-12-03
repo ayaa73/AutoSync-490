@@ -248,6 +248,20 @@ video { display: block; width: 100%; border-radius: var(--radius-input); backgro
 .vt small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
 .nudge { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .nudge button { padding: 6px 10px; font-variant-numeric: tabular-nums; }
+.quick-nudge-buttons { display: flex; gap: 8px; }
+.quick-nudge-buttons button { width: 56px; min-height: 56px; padding: 0; font-size: 28px; line-height: 1; }
+.shift-field { display: grid; gap: 4px; font-weight: 600; }
+.shift-field :is(select, input) {
+  min-height: var(--control);
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-input);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+#shift_custom { width: 8rem; }
 
 .saved-table { margin-top: 18px; }
 .saved-table h3 { display: flex; align-items: center; gap: 8px; }

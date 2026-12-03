@@ -69,6 +69,23 @@ def test_user_page_keeps_upload_progress_and_preview(client):
     assert "http://" not in html.replace("http://www.w3.org", "") and "https://" not in html   # works offline
 
 
+def test_after_controls_are_shared_and_default_to_one_frame(client):
+    c, _ = client
+    markup = []
+    for mode in ("user", "developer"):
+        c.post("/mode", data={"mode": mode})
+        html = c.get("/").text
+        controls = html[html.index('id="quick_nudge"'):html.index('id="nudge_message"')]
+        assert controls.count("<button ") == 2
+        assert 'aria-label="Shift audio later by 40 ms">−</button>' in controls
+        assert 'aria-label="Shift audio earlier by 40 ms">+</button>' in controls
+        assert '<option value="40" selected>40 ms (1 frame)</option>' in controls
+        assert re.findall(r'<option value="([^"]+)"', controls) == ["10", "20", "40", "80", "100", "250", "500", "1000", "custom"]
+        assert 'min="1" max="5000" step="1"' in controls
+        markup.append(controls)
+    assert markup[0] == markup[1]
+
+
 def test_info_window_80_with_tol_frames_2_and_40_without(client):
     """Backend behaviour the page relies on (only asserted here, not changed)."""
     c, tmp = client

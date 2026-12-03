@@ -134,7 +134,7 @@ def test_user_output_keeps_editing_and_history_without_diagnostics(review_job):
     assert 'value="user" aria-pressed="true"' in html
     assert html.index('id="v_after"') < html.index('id="quick_nudge"') < html.index('id="touch"')
     for label in STEPS:
-        assert html.count(f">{label}</button>") == 2
+        assert html.count(f">{label}</button>") == 1
     for text in ("Final touch", "Offset now", "Make this version", "Back to AutoSync's answer", "1 frame = 40 ms", "Job history"):
         assert text in html
     assert 'id="t_tol"' not in html
@@ -158,8 +158,12 @@ def test_user_output_keeps_editing_and_history_without_diagnostics(review_job):
     assert c.get("/openapi.json").status_code == 404
     assert c.get(f"{path}/audio").content == b"preview audio"
 
-    for index, direction in enumerate(("later-half", "later", "later-small", "earlier-small", "earlier", "earlier-half"), 1):
-        response = c.post(f"{path}/nudge/{direction}")
+    for invalid in ("0", "5001", "3.5", "abc"):
+        assert c.post(f"{path}/nudge/earlier", params={"step_ms": invalid}).status_code == 422
+    assert rendered == []
+    nudges = [("earlier", None), ("later", 10), ("earlier", 500), ("later", 37), ("later", 500), ("earlier", 7)]
+    for index, (direction, step) in enumerate(nudges, 1):
+        response = c.post(f"{path}/nudge/{direction}", params={} if step is None else {"step_ms": step})
         assert response.status_code == 200, response.text
         updated = response.json()
         assert set(updated) == set(payload)
@@ -170,7 +174,7 @@ def test_user_output_keeps_editing_and_history_without_diagnostics(review_job):
         assert download.content == f"render {index}".encode()
         assert 'filename="synced.mp4"' in download.headers["content-disposition"]
         payload = updated
-    assert rendered == [2.4665, 2.4265, 2.4165, 2.4265, 2.4665, 2.9665]
+    assert rendered == [3.0065, 2.9965, 3.4965, 3.4595, 2.9595, 2.9665]
     manual = c.post(f"{path}/adjust", data={"offset_s": "3.0065"})
     assert manual.status_code == 200 and manual.json()["edit"]["current_s"] == 3.0065
     assert not any(token in manual.text.lower() for token in PRIVATE_TERMS)
@@ -254,7 +258,7 @@ def test_developer_mode_persists_and_includes_diagnostics_and_nudge_details(revi
         assert 'value="developer" aria-pressed="true"' in html and ">DEV</span>" in html
         assert 'id="t_tol"' in html and "Decision details" in html and "Job history" in html
         for label in STEPS:
-            assert html.count(f">{label}</button>") == 2
+            assert html.count(f">{label}</button>") == 1
     raw = c.get(path).json()
     assert raw["report"]["offset_s"] == 2.9665 and raw["report"]["confidence"] == 0.41
     assert raw["report"]["method"] == "face model (track 0)"
@@ -262,6 +266,7 @@ def test_developer_mode_persists_and_includes_diagnostics_and_nudge_details(revi
     assert raw["nudge"] == {"step_ms": 40, "total_ms": 0}
     assert c.get(f"{path}/files/report.json").json()["thresholds"]["face_auto"] == 0.823
     assert c.post(f"{path}/nudge/earlier").json()["nudge"] == {"step_ms": 40, "total_ms": 40}
+    assert c.post(f"{path}/nudge/later", params={"step_ms": 20}).json()["nudge"] == {"step_ms": 20, "total_ms": 20}
     assert "report" not in c.get(path, headers={"X-AutoSync-Mode": "user"}).json()
     assert c.get("/dev/assets/diagnostics.js", headers={"X-AutoSync-Mode": "user"}).status_code == 404
     c.post("/mode", data={"mode": "user"})

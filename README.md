@@ -111,8 +111,8 @@ It checks the model files (if one is missing it says which one and where it look
 opens it in the browser and prints `AutoSync is running at http://127.0.0.1:8000  (press Ctrl+C to stop)`. If port
 8000 is busy it takes the next free one and says so. The page is only reachable from this computer (`127.0.0.1`).
 
-Both modes include the before and after videos, the six nudge controls, Final touch, and Job history.
-Use the controls under AFTER to render a new video, or use Final touch to hear changes as you make them and
+Both modes include the before and after videos, the nudge controls, Final touch, and Job history.
+Choose a step under AFTER and press minus or plus to render a new video, or use Final touch to hear changes as you make them and
 render one with **Make this version**. Select **Developer** in the sidebar for scores, decision details,
 the console log, the JSON report, and model settings. The server remembers the selection in a browser cookie.
 
@@ -168,7 +168,7 @@ curl -X DELETE localhost:8000/api/jobs/<job_id>
 | `GET /api/jobs/{id}` | status, friendly outcome, available videos, and editable timing. Developer mode also includes the full log, report, and raw output files |
 | `GET /api/jobs` | job history for the Job, Status, Created, and Queue position columns |
 | `GET /api/jobs/{id}/media/{name}` | available user videos under neutral names, such as `before.mp4`, `after.mp4`, and `synced.mp4` |
-| `POST /api/jobs/{id}/nudge/{direction}` | apply one of the six fixed steps and render the updated video |
+| `POST /api/jobs/{id}/nudge/{direction}` | move the audio `earlier` or `later` and render the updated video. Optional `step_ms` accepts 1–5000 whole milliseconds and defaults to 40 |
 | `GET /api/jobs/{id}/audio` | preview audio for Final touch |
 | `POST /api/jobs/{id}/adjust` | form: `offset_s` renders the timing selected in Final touch |
 | `DELETE /api/jobs/{id}` | delete the uploads and results now |

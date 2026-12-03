@@ -316,6 +316,9 @@ function show(data) {
   $("friendly_reason").textContent = reason;
   $("result").classList.remove("hidden");
   $("nudge_message").textContent = "";
+  shiftStep.value = defaultShift;
+  shiftCustom.value = "";
+  updateQuickControls();
   renderMedia(data);
   startTouch(data);
   if (DEVELOPER) showDeveloperResult(data);
@@ -352,8 +355,29 @@ function renderMedia(data, keepPlace = false) {
 }
 
 const quickButtons = [...$("quick_nudge").querySelectorAll("button")];
+const shiftStep = $("shift_step"), shiftCustom = $("shift_custom");
+const defaultShift = shiftStep.value;
 const V = () => $("v_touch"), A = () => $("a_touch");
 let cur = 0, toolOff = 0, rendering = false;
+
+function selectedShift() {
+  if (shiftStep.value !== "custom") return Number(shiftStep.value);
+  return shiftCustom.validity.valid ? shiftCustom.valueAsNumber : null;
+}
+
+function updateQuickControls() {
+  const custom = shiftStep.value === "custom";
+  const step = selectedShift();
+  $("shift_custom_field").hidden = !custom;
+  $("shift_error").hidden = step !== null;
+  shiftCustom.setAttribute("aria-invalid", String(step === null));
+  for (const button of quickButtons) {
+    button.disabled = rendering || step === null;
+    const direction = button.dataset.direction;
+    button.setAttribute("aria-label", step === null
+      ? `Shift audio ${direction}` : `Shift audio ${direction} by ${step} ms`);
+  }
+}
 
 function startTouch(data) {
   if (!data.edit) return;
@@ -389,8 +413,8 @@ async function updateVideo(endpoint, message, options = {}) {
   const id = job;
   if (!id || rendering) return;
   rendering = true;
-  const buttons = [...quickButtons, $("t_make")];
-  buttons.forEach(button => { button.disabled = true; });
+  updateQuickControls();
+  $("t_make").disabled = true;
   message.textContent = "Updating the video...";
   try {
     const url = `/api/jobs/${id}/${endpoint}`;
@@ -428,13 +452,20 @@ async function updateVideo(endpoint, message, options = {}) {
     if (job === id) message.textContent = err.message;
   } finally {
     rendering = false;
-    buttons.forEach(button => { button.disabled = false; });
+    updateQuickControls();
+    $("t_make").disabled = false;
   }
 }
 
 quickButtons.forEach(button => button.addEventListener("click", () => {
-  updateVideo(`nudge/${button.dataset.direction}`, $("nudge_message"));
+  const step = selectedShift();
+  if (step !== null) updateVideo(`nudge/${button.dataset.direction}?step_ms=${step}`, $("nudge_message"));
 }));
+shiftStep.addEventListener("change", () => {
+  updateQuickControls();
+  if (shiftStep.value === "custom") shiftCustom.focus();
+});
+shiftCustom.addEventListener("input", updateQuickControls);
 
 ["play", "seeked", "timeupdate"].forEach(event => V().addEventListener(event, () => follow(event !== "timeupdate")));
 ["pause", "ended"].forEach(event => V().addEventListener(event, () => A().pause()));

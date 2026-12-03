@@ -22,7 +22,7 @@ Endpoints
   GET  /api/jobs/active       running job summary (or null) and the queued job summaries in start order
   POST /api/jobs/{id}/cancel  stop a queued or running sync, remove its media and keep its history
   GET  /api/jobs/{id}/media/{name}   available previews and downloads under neutral names
-  POST /api/jobs/{id}/nudge/{direction}   render the next version using a fixed timing step
+  POST /api/jobs/{id}/nudge/{direction}   render the next version using an optional step_ms
   GET  /api/jobs/{id}/files/{name}   developer: download one output video (1_BEFORE_*, 2_AFTER_*, synced.mp4, 3_ADJUSTED_*)
                               or report.json
   GET  /api/jobs/{id}/audio   the audio file as AAC (.m4a), for the page's live +/- preview
@@ -85,7 +85,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Dict, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool     # (FastAPI's own dependency) ffprobe off the event loop
@@ -718,15 +718,12 @@ def _gui_page(developer: bool) -> str:
         "<!-- developer log -->", '<pre id="log" tabindex="0" aria-label="Job log"></pre>' if developer else ""
     )
     preview = (GUI / "preview.html").read_text(encoding="utf-8").rstrip()
-    buttons = _nudge_buttons()
     preview = preview.replace(
-        "<!-- nudge buttons -->", buttons,
-    ).replace(
         "<!-- report link -->",
         '<a id="dl_report" href="#">Download report.json</a>' if developer else "",
     )
     touch = (GUI / "touch.html").read_text(encoding="utf-8").rstrip().replace(
-        "<!-- nudge buttons -->", buttons
+        "<!-- nudge buttons -->", _nudge_buttons()
     ).replace("<!-- verification note -->", '<p class="note hidden" id="t_tol"></p>' if developer else "")
     history = (GUI / "history.html").read_text(encoding="utf-8").rstrip()
     filename = "dev.html" if developer else "index.html"
@@ -992,8 +989,9 @@ def job_adjust(request: Request, jid: str,
 
 
 @app.post("/api/jobs/{jid}/nudge/{direction}")
-def job_nudge(request: Request, jid: str, direction: str):
-    if direction not in NUDGE_STEPS:
+def job_nudge(request: Request, jid: str, direction: str,
+              step_ms: Optional[int] = Query(default=None, ge=1, le=5000)):
+    if direction not in NUDGE_STEPS or (step_ms is not None and direction not in {"earlier", "later"}):
         raise HTTPException(404, "Unknown audio control")
     job = _job_or_404(jid)
     _done_or_409(job)
@@ -1003,11 +1001,17 @@ def job_nudge(request: Request, jid: str, direction: str):
         original = (job.get("report") or {}).get("offset_s") or 0
         current = (job.get("adjusted") or {}).get("offset_s", original)
         step, _ = NUDGE_STEPS[direction]
+        if step_ms is not None:
+            step = math.copysign(step_ms / 1000, step)
         target = round(current + step, 4)
         if abs(target) > MAX_SHIFT_S:
             raise HTTPException(400, "This video cannot be adjusted any further")
         _render_adjustment(job, target, digits=4)
-        return _job_payload(job, _developer(request))
+        developer = _developer(request)
+        payload = _job_payload(job, developer)
+        if developer:
+            payload["nudge"]["step_ms"] = round(abs(step) * 1000)
+        return payload
 
 
 def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:

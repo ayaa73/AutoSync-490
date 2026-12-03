@@ -26,6 +26,15 @@ GUI_SCRIPT = REPO / "src" / "autosync" / "serving" / "static" / "sync.js"
 
 # ---- 1. the page ----------------------------------------------------------------------------------------------------
 
+def test_dashboard_modes_declare_favicon(client):
+    c, _ = client
+    c.cookies.clear()
+    for path in ("/", "/dev"):
+        response = c.get(path)
+        assert response.status_code == 200
+        assert '<link rel="icon" href="data:,">' in response.text
+
+
 def test_gui_modes_share_the_theme(client):
     c, _ = client
     theme_urls = set()

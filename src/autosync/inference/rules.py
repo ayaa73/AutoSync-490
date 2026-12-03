@@ -1,4 +1,4 @@
-"""The fused candidate rule (AutoSync M1 from 30 Oct; see docs/GUIDE.md, "Candidate rules").
+"""The fused candidate rule (AutoSync M1 from 30 Oct).
 
 Both coarse searches (cosine and SyncNet's mean distance) propose candidates; the head scores
 each one. The winner maximises

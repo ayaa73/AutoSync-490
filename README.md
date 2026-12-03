@@ -18,9 +18,175 @@ questions for one video + one audio file:
 * a *calibrator* fitted on a separate Calib split turns the scores into probabilities and three bands
   (auto / review / no match). Baselines: GCC-PHAT, SyncNet's own argmin offset (b) and SyncNet confidence.
 
-**Architecture:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (system layers, inference pipeline, model,
-decision rule, deployment, training pipeline, as diagrams). Details, design reasons and every result:
-`docs/GUIDE.md` and the progress report. The 6 cases the tool handles, and how to show them: `docs/SIX_CASES.md`.
+**Report:** [`report/AutoSync_Final_Report_3Dec.pdf`](report/AutoSync_Final_Report_3Dec.pdf). **More detail:**
+[architecture diagrams](docs/ARCHITECTURE.md), [model card](docs/MODEL_CARD.md), [the 6 cases](docs/SIX_CASES.md),
+[load test](docs/LOAD_TEST.md).
+
+## Run it in VS Code
+
+You need these once:
+
+| Tool | Windows | macOS | Ubuntu / Debian |
+|---|---|---|---|
+| [VS Code](https://code.visualstudio.com/) with the **Python** extension | installer | installer | installer |
+| Python 3.11 (3.10 or newer) | python.org installer, tick "Add python.exe to PATH" | `brew install python@3.11` | `sudo apt install python3 python3-venv` |
+| Git | `winget install Git.Git` | `brew install git` | `sudo apt install git` |
+| FFmpeg (includes `ffprobe`) | `winget install Gyan.FFmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
+
+Restart VS Code after installing, so it sees the new programs. A GPU is not needed (on a CPU it is only slower).
+
+**1. Get the code.** In VS Code: `Ctrl+Shift+P` (macOS `Cmd+Shift+P`) → **Git: Clone** → paste
+`https://github.com/ayaa73/autosync-490` → **Open**. Then open a terminal with **Terminal → New Terminal**.
+All commands below are typed there, in the project folder.
+
+**2. Create a Python environment and install.**
+
+Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r docker/requirements-serve.txt -e .
+```
+
+macOS / Linux:
+
+```bash
+python3 -m venv .venv                # macOS with Homebrew: python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install torch                    # Linux without a GPU: add --index-url https://download.pytorch.org/whl/cpu
+pip install -r docker/requirements-serve.txt -e .
+```
+
+If VS Code asks to use the new environment, answer **Yes** (or `Ctrl+Shift+P` → **Python: Select Interpreter** → `.venv`).
+
+**3. Download SyncNet and its face detector** (`joonson/syncnet_python`, MIT licence, about 140 MB).
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/joonson/syncnet_python third_party/syncnet_python
+git -C third_party/syncnet_python checkout 907c0b579c2e2d83f0eae1b2ac9e720cde4e5623
+cd third_party/syncnet_python
+New-Item -ItemType Directory -Force data, detectors/s3fd/weights
+curl.exe -L -o data/syncnet_v2.model http://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model
+curl.exe -L -o detectors/s3fd/weights/sfd_face.pth https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/sfd_face.pth
+cd ../..
+```
+
+macOS / Linux:
+
+```bash
+git clone https://github.com/joonson/syncnet_python third_party/syncnet_python
+git -C third_party/syncnet_python checkout 907c0b579c2e2d83f0eae1b2ac9e720cde4e5623
+cd third_party/syncnet_python
+mkdir -p data detectors/s3fd/weights
+curl -L -o data/syncnet_v2.model http://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model
+curl -L -o detectors/s3fd/weights/sfd_face.pth https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/sfd_face.pth
+cd ../..
+```
+
+The trained head and the calibrator are already in `models/`; there is nothing else to download.
+
+**4. Check, then start.**
+
+```bash
+python scripts/run_gui.py --check    # should end with: All files found.
+python scripts/run_gui.py
+```
+
+The page opens in your browser (usually <http://127.0.0.1:8000>). Choose a video and the separate audio file and press
+**Sync**. Press `Ctrl+C` in the terminal to stop. Next time: open the folder, activate `.venv`, run
+`python scripts/run_gui.py`.
+
+The three answers:
+
+- **AUTO**: AutoSync is sure enough; the audio is moved and the synced video is ready to download.
+- **REVIEW**: AutoSync gives its best guess and asks a person to check the preview.
+- **NO MATCH**: the audio file does not seem to belong to this video; nothing is moved.
+
+After a result you can move the audio by hand, listen, and download that version.
+
+**If something goes wrong**
+
+| Problem | Fix |
+|---|---|
+| `AutoSync cannot start yet` | the message names the missing file or package and where it looked; redo step 2 or 3 |
+| `ffmpeg` or `ffprobe` is not recognised | install FFmpeg, then close and reopen VS Code |
+| `No module named torch` or similar | the environment is not active: activate `.venv` and redo step 2 |
+| A downloaded weight file is only a few KB | the download failed; run its `curl` line again (`syncnet_v2.model` is over 40 MB, `sfd_face.pth` over 80 MB) |
+| Port 8000 is busy | the app takes the next free port and prints the address; or use `--port 9000` |
+
+---
+
+## Other ways to run it
+
+**Docker** (no Python setup needed):
+
+```bash
+docker build -t autosync .                       # also downloads the SyncNet weights
+docker run -p 8000:8000 -v "$PWD/models:/models:ro" autosync      # then open http://localhost:8000
+```
+
+NVIDIA GPU: add `--build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124` to the build and `--gpus all` to the run.
+
+**Command line** (same code the web page runs):
+
+```bash
+python scripts/autosync_sync.py --video talk.mp4 --audio recorder.wav --syncnet third_party/syncnet_python --ckpt models/best.pt --conf models/confidence.json --out out
+```
+
+**API:**
+
+```bash
+curl -F video=@talk.mp4 -F audio=@recorder.wav -F use_camera_sound=true localhost:8000/api/sync   # -> {"job_id": ...}
+curl localhost:8000/api/jobs/<job_id>
+curl -O localhost:8000/api/jobs/<job_id>/media/synced.mp4
+curl -X DELETE localhost:8000/api/jobs/<job_id>
+```
+
+(In Windows PowerShell type `curl.exe`.) Uploads are deleted after 6 hours or on request. Interactive documentation is
+at <http://localhost:8000/docs> in Developer mode (select **Developer** in the page's sidebar).
+
+| Endpoint | |
+|---|---|
+| `GET /health` | 200 when the model files are present |
+| `GET /api/info` | readiness and retention. In developer view, model settings, thresholds, and upload checks |
+| `POST /api/sync` | form: `video`, `audio` (files), `use_camera_sound` (true/false; false = lips only) |
+| `GET /api/jobs/{id}` | status, friendly outcome, available videos, and editable timing. Developer mode also includes the full log, report, and raw output files |
+| `GET /api/jobs` | job history for the Job, Status, Created, and Queue position columns |
+| `GET /api/jobs/{id}/media/{name}` | available user videos under neutral names, such as `before.mp4`, `after.mp4`, and `synced.mp4` |
+| `POST /api/jobs/{id}/nudge/{direction}` | move the audio `earlier` or `later` and render the updated video. Optional `step_ms` accepts 1–5000 whole milliseconds and defaults to 40 |
+| `GET /api/jobs/{id}/audio` | preview audio for Final touch |
+| `POST /api/jobs/{id}/adjust` | form: `offset_s` renders the timing selected in Final touch |
+| `DELETE /api/jobs/{id}` | delete the uploads and results now |
+| Developer-only endpoints | Available in a Developer-mode session |
+| `GET /api/jobs/{id}/files/{name}` | `1_BEFORE_*.mp4`, `2_AFTER_*.mp4`, `synced.mp4`, `3_ADJUSTED_*.mp4`, `report.json` |
+| `POST /api/jobs/{id}/feedback` | form: `correct` (yes / no / unsure), `offset_s` (optional), `comment` (optional, ≤ 500 characters) → appends one line to `AUTOSYNC_FEEDBACK_LOG`; 404 when it is not set |
+| `GET /api/results` | saved validation runs as tables (6 cases, known shifts, other runs); only when `AUTOSYNC_RESULTS` is set |
+| `POST /api/results/open` | form: `run` → opens a saved run like a finished job (decision, rule, BEFORE / AFTER, +/- buttons) |
+
+Errors come back as `{"detail": "<one sentence>"}`: 400 unreadable, wrong-type or too-short file; 413 too long or too
+large; 429 too many uploads per minute; 503 queue full or model files missing. Limits are set with
+`AUTOSYNC_MAX_SECONDS` (600), `AUTOSYNC_MAX_MB`, `AUTOSYNC_MAX_QUEUE` (5) and `AUTOSYNC_RATE_PER_MIN` (6).
+Load test: `python scripts/load_test.py` (results: `results/LOAD_TEST_RESULTS_29Nov.md`).
+
+**6 cases demo** (own sound, silent video, wrong audio, several people, audio later / earlier, no face and no sound),
+built from one video of one person and one of several people:
+
+```bash
+python scripts/demo_six_cases.py --talk one_person.mp4 --group podcast.mp4 --syncnet third_party/syncnet_python --ckpt models/best.pt --conf models/confidence.json --out six_cases_out
+```
+
+**Colab:** notebook step 25 starts the web page on a Colab GPU (do not use `run_gui.py` there).
+
+---
+
+## How it decides
 
 **Decision rule (thresholds fitted on the Calib split, `confidence.json`):**
 
@@ -28,7 +194,7 @@ decision rule, deployment, training pipeline, as diagrams). Details, design reas
 |---|---|
 | **auto** (synced video) | face model confidence ≥ 0.823 **and** match probability ≥ 0.616, or camera-sound (GCC-PHAT) confidence ≥ its own threshold |
 | **no match** | every face's match probability < 0.184 |
-| **review** (a person checks the best guess) | everything in between, and when two faces, or a face and the camera sound, disagree by more than 2 frames |
+| **review** (a person checks the best guess) | everything in between, and when two confident faces, or a confident face and confident camera sound, disagree by more than 2 frames |
 
 0.823 is the lowest confidence at which 95 % of automatic answers on Calib are within 2 frames (80 ms); the professor's
 suggestion of about 0.75 was measured and not adopted (it breaks that 95 % rule on the lab videos, see `docs/MODEL_CARD.md`); 0.184 is low
@@ -59,23 +225,6 @@ No media, faces, audio or crops are in this repository (`.gitignore`). The small
 
 ---
 
-## Install (for development and the tests)
-
-Python 3.10+ and `ffmpeg` on the PATH.
-
-```bash
-pip install --index-url https://download.pytorch.org/whl/cpu torch      # or the CUDA build
-pip install -r docker/requirements-serve.txt -e ".[dev]"
-python -m pytest -q                                                       # 308 tests (5 skipped where a library is missing), about 2-3 min on a CPU
-```
-
-The pretrained SyncNet and its face detector come from `joonson/syncnet_python` (MIT licence):
-
-```bash
-git clone https://github.com/joonson/syncnet_python third_party/syncnet_python
-cd third_party/syncnet_python && git checkout 907c0b579c2e2d83f0eae1b2ac9e720cde4e5623 && sh download_model.sh
-```
-
 ## Model files
 
 The final model is **in this repository**, in `models/` (frozen on 28 Nov 2026; see `models/README.md`):
@@ -87,169 +236,23 @@ The final model is **in this repository**, in `models/` (frozen on 28 Nov 2026; 
 | `models/confidence_m1_mixclean_seed0_w80.json` | the same file under its original name (the GUI reads `confidence_*.json`) |
 | `models/FREEZE.json`, `models/SHA256SUMS` | the freeze record and the checksums: `cd models && sha256sum -c SHA256SUMS` must print OK three times |
 
-The pretrained SyncNet and its face detector are not ours and are not in the repository (the commands above fetch them).
+The pretrained SyncNet and its face detector are not ours and are not in the repository (step 3 above fetches them).
 
 To try the code without the real model, `python scripts/make_smoke_model.py --out models_smoke` writes an **untrained** head
 and a placeholder calibrator into a separate folder (never into `models/`): everything runs, but the answers are meaningless.
 
 ---
 
-## GUI: one-click start
+## Tests
 
-The whole model runs inside one window: a web page on your own computer. Nothing is sent anywhere else.
-
-**Start it** (on a laptop or desktop that has the model files: `models/best.pt`, `models/confidence_*.json` and
-`third_party/syncnet_python`, see "Model files" above):
-
-- Windows: double-click `run_gui.bat`.
-- macOS / Linux: double-click `run_gui.command` (once, after unzipping: `chmod +x run_gui.command`, because zip may
-  drop the "can run" mark).
-- Or type: `python scripts/run_gui.py` (options: `--port`, `--ckpt`, `--conf`, `--syncnet`, `--results`,
-  `--no-browser`; `--check` only checks the files and prints the window of error and the threshold).
-
-It checks the model files (if one is missing it says which one and where it looked, then stops), starts the page,
-opens it in the browser and prints `AutoSync is running at http://127.0.0.1:8000  (press Ctrl+C to stop)`. If port
-8000 is busy it takes the next free one and says so. The page is only reachable from this computer (`127.0.0.1`).
-
-Both modes include the before and after videos, the nudge controls, Final touch, and Job history.
-Choose a step under AFTER and press minus or plus to render a new video, or use Final touch to hear changes as you make them and
-render one with **Make this version**. Select **Developer** in the sidebar for scores, decision details,
-the console log, the JSON report, and model settings. The server remembers the selection in a browser cookie.
-On the local GUI, open `/mode?set=dev` or `/mode?set=user` to select a mode directly, or `/mode` to toggle.
-The launcher enables Developer mode on loopback by default. When starting the server directly, set
-`AUTOSYNC_DEV=1` to enable Developer mode.
-
-**The three answers:**
-- **AUTO**: AutoSync is sure enough; the audio is moved and the synced video is ready to download.
-- **REVIEW**: AutoSync gives its best guess and asks a person to check the preview.
-- **NO MATCH**: the audio file does not seem to belong to this video; nothing is moved.
-
-**Saved results** in Developer tools: start with `--results <folder>` (several: separated by `:`, or `;` on Windows) pointing to
-the folders the notebook saves its tests in (`tool_out`, `wild_out`); the tab then lists those runs with PASS / FAIL.
-
-**On Google Colab**, do not use `run_gui.py`: open the page with the existing notebook step "25" (the tunnel).
-`run_gui.py` is for a laptop or desktop that has the model files.
-
-## Use it
-
-### 1. Web page + API with Docker
+With `.venv` active:
 
 ```bash
-docker build -t autosync .                       # also downloads the pretrained SyncNet weights (~140 MB)
-docker run -p 8000:8000 -v "$PWD/models:/models:ro" autosync
+pip install -e ".[dev]"
+python -m pytest -q
 ```
 
-Open <http://localhost:8000>, choose a video and the audio file, and press **Sync**. The page shows the
-result and offers the **BEFORE** and **AFTER** previews and downloads when available. Uploads are deleted
-after 6 hours or with "Delete my files now".
-
-**Sound cleaner (optional, evaluated and NOT adopted in the frozen tool, 21-22 Nov, Aya; see `results/C_experiments_not_adopted_26Nov.md`, row 20e).** `AUTOSYNC_ENHANCE=dfn` (tool: `--enhance dfn`) cleans the
-separate audio with the pretrained DeepFilterNet 3 before SyncNet embeds it (test-time speech enhancement; its own
-15 ms delay is measured and corrected; the GCC-PHAT path keeps the raw sound). Install: `pip install dfnstream-py
-nara_wpe loguru appdirs icecream` (dfnstream-py wraps the DeepFilterNet3 C runtime; the official package cannot be
-built on Python 3.13). It needs the confidence file fitted WITH the cleaner (notebook step 20e-A). It is switched off in the frozen tool
-(`models/FREEZE.json`: `"enhance": "none"`). Code: `src/autosync/augment/enhance.py`, check: `scripts/enhance_check.py`.
-
-NVIDIA GPU: `docker build --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124 -t autosync .` and
-`docker run --gpus all ...`.
-
-The API publishes the user result by default. In a Developer-mode session, the mode cookie also enables
-the diagnostic API responses, private endpoints, and interactive documentation at <http://localhost:8000/docs>.
-
-```bash
-curl -F video=@talk.mp4 -F audio=@recorder.wav -F use_camera_sound=true localhost:8000/api/sync   # -> {"job_id": ...}
-curl localhost:8000/api/jobs/<job_id>        # status, friendly outcome, available videos
-curl -O localhost:8000/api/jobs/<job_id>/media/synced.mp4
-curl -X DELETE localhost:8000/api/jobs/<job_id>
-```
-
-| Endpoint | |
-|---|---|
-| `GET /health` | 200 when the model files are present |
-| `GET /api/info` | readiness and retention. In developer view, model settings, thresholds, and upload checks |
-| `POST /api/sync` | form: `video`, `audio` (files), `use_camera_sound` (true/false; false = lips only) |
-| `GET /api/jobs/{id}` | status, friendly outcome, available videos, and editable timing. Developer mode also includes the full log, report, and raw output files |
-| `GET /api/jobs` | job history for the Job, Status, Created, and Queue position columns |
-| `GET /api/jobs/{id}/media/{name}` | available user videos under neutral names, such as `before.mp4`, `after.mp4`, and `synced.mp4` |
-| `POST /api/jobs/{id}/nudge/{direction}` | move the audio `earlier` or `later` and render the updated video. Optional `step_ms` accepts 1–5000 whole milliseconds and defaults to 40 |
-| `GET /api/jobs/{id}/audio` | preview audio for Final touch |
-| `POST /api/jobs/{id}/adjust` | form: `offset_s` renders the timing selected in Final touch |
-| `DELETE /api/jobs/{id}` | delete the uploads and results now |
-| Developer-only endpoints | Available in a Developer-mode session |
-| `GET /api/jobs/{id}/files/{name}` | `1_BEFORE_*.mp4`, `2_AFTER_*.mp4`, `synced.mp4`, `3_ADJUSTED_*.mp4`, `report.json` |
-| `POST /api/jobs/{id}/feedback` | form: `correct` (yes / no / unsure), `offset_s` (optional), `comment` (optional, ≤ 500 characters) → appends one line to `AUTOSYNC_FEEDBACK_LOG`; 404 when it is not set |
-| `GET /api/results` | saved validation runs as tables (6 cases, known shifts, other runs); only when `AUTOSYNC_RESULTS` is set |
-| `POST /api/results/open` | form: `run` → opens a saved run like a finished job (decision, rule, BEFORE / AFTER, +/- buttons) |
-
-**Errors (23 Nov, robust API).** Every error is JSON `{"detail": "<one plain sentence>"}`, never a stack trace.
-`POST /api/sync` checks the uploads with ffprobe **before** the job is queued:
-
-| Code | When |
-|---|---|
-| 400 | the video cannot be read or has no video stream; the audio cannot be read or has no audio stream; a file is shorter than 2 s (`MIN_OVERLAP_S`); wrong file type; empty file |
-| 413 | a file is longer than `AUTOSYNC_MAX_SECONDS`, or larger than `AUTOSYNC_MAX_MB` |
-| 429 | more than `AUTOSYNC_RATE_PER_MIN` POSTs (`/api/sync` + `/adjust`) from one IP in the last 60 s; `Retry-After` says how many seconds to wait |
-| 503 | `AUTOSYNC_MAX_QUEUE` jobs are already waiting (`Retry-After: 60`), or the model files are missing |
-
-Without ffprobe the upload checks are skipped (the job still runs; the tool reports bad files) and developer `/api/info` says so
-in `checks`. Settings (environment variables, besides the ones in the docstring of `app.py`):
-
-| Variable | Default | |
-|---|---|---|
-| `AUTOSYNC_MAX_SECONDS` | 600 | longest video or audio file, s |
-| `AUTOSYNC_MAX_QUEUE` | 5 | jobs allowed to wait; 0 = no limit |
-| `AUTOSYNC_RATE_PER_MIN` | 6 | POSTs per IP per minute; 0 = off. Kept in memory only, never written to a file |
-| `AUTOSYNC_FEEDBACK_LOG` | (none) | a `.jsonl` file; when set, the page shows **Right / Wrong / Not sure** after a result |
-| `AUTOSYNC_PROBE` | 1 | 0 = skip the ffprobe upload checks (the tests that upload fake bytes) |
-
-Each feedback line holds the job id, the UTC time, the tool's decision and offset, and the three form fields: no file
-names, no IP address, no media. Behind a proxy that hides the client's address, every client shares one rate limit.
-uvicorn's own access log prints client IPs to the console; start it with `--no-access-log` to keep them out of the
-container logs.
-
-Load test (standard library only): `python scripts/load_test.py --url http://localhost:8000 --video talk.mp4
---audio rec.wav --clients 4 --requests 3 --out load.json` prints and saves the count of each status code, jobs done /
-failed, p50 / p95 / max latency of `/health` and the POST, and p50 / p95 of the total job time. All clients share one
-IP, so POSTs get 429 (counted, not a crash) whenever that address sends more than 6 uploads in a minute (our run of
-29 Nov did not reach it: each simulated user waits for its answer first); `AUTOSYNC_RATE_PER_MIN=0` measures the queue
-alone. Results of the run on a Colab L4 GPU (4 users x 3 uploads: 12 of 12 jobs done, median wait 76 s; 8 users x 2
-uploads: 12 jobs done, 4 uploads refused with 503 "waiting line full", no crash): `docs/LOAD_TEST.md`.
-
-The report: `match` (yes/no/unsure), `status` (auto/review/no_match), `offset_s` (audio-file time under the first
-video frame; positive = the audio file started earlier), `confidence`, `method`, `reason`, one entry per face track,
-the GCC-PHAT result and the thresholds used.
-
-### 2. Without Docker
-
-```bash
-PYTHONPATH=src AUTOSYNC_SYNCNET=third_party/syncnet_python AUTOSYNC_CKPT=models/best.pt \
-AUTOSYNC_CONF=models/confidence.json uvicorn autosync.serving.app:app --port 8000
-```
-
-or the command-line tool (same code the API runs):
-
-```bash
-python scripts/autosync_sync.py --video talk.mp4 --audio recorder.wav --syncnet third_party/syncnet_python \
-    --ckpt models/best.pt --conf models/confidence.json --out out/   [--no-gcc]
-```
-
-### 3. The 6 cases demo
-
-```bash
-python scripts/demo_six_cases.py --talk one_person.mp4 --group podcast.mp4 \
-    --syncnet third_party/syncnet_python --ckpt models/best.pt --conf models/confidence.json --out six_cases_out
-```
-
-Builds the 6 cases (own sound, silent video, wrong audio, several people, audio later / earlier, no face and no
-sound) from two videos with their own sound (one person, several people): the separate audio file is made from each
-video's own sound with a known shift and a simulated second microphone, so every true answer is exact. It runs the
-tool on each case and writes a pass/fail table (`six_cases.md`). See
-`docs/SIX_CASES.md`.
-
-### 4. In Colab (GPU)
-
-Notebook step 18 runs the tool on files in `MyDrive/autosync/tool_in`; step 25 starts the same web page on the
-Colab GPU and opens it in a new tab.
+The tests use synthetic data. With FFmpeg 9 one video test (`test_h264_is_frame_exact`) is known to fail; FFmpeg 8 passes it.
 
 ---
 
@@ -270,9 +273,9 @@ kept in `MyDrive/autosync`, so a disconnect resumes where it stopped. Run **STAR
 | One damage at a time | 19z |
 | Real videos: known delays, TikTok clips, phone + laptop, longer windows, speed and memory | 18e, 18b, 18d, 18f, 18c, 18g |
 | Same person in train and test (face check) | 19y |
-| Locked tests after the freeze: GRID test speakers, CREMA-D, AVA test films, Shofo test videos | 20, 21 |
+| Locked tests after the freeze: GRID test speakers, CREMA-D, Shofo test videos (the AVA test films were not prepared) | 20, 21 |
 
-Every number in the report is in `MyDrive/autosync/eval/*.csv` and the notebook output; `report_notes.md` logs each
+Every number in the report is in `MyDrive/autosync/eval/*.csv` and the notebook output; `results/RESEARCH_LOG.md` logs each
 decision with its reason.
 
 ### Results so far (validation, then the locked tests of 28 Nov)
@@ -289,7 +292,8 @@ as the strict number. Final model `m1_mixclean_seed0`, mean over the six mode x 
 
 On the 11 development TikTok clips (44 known-shift cases) the answers are within 2 frames in .977 of the cases (old file) /
 .932 (80 ms file; one clip with four faces and one clip that is itself 80 ms out of sync explain the difference). Details and
-every experiment, including the ones that were not adopted: `docs/MODEL_CARD.md` and `report_notes.md`.
+every experiment, including the ones that were not adopted: `docs/MODEL_CARD.md`, `results/RESEARCH_LOG.md` and
+`results/C_experiments_not_adopted_26Nov.md`.
 
 **Locked tests (run once on the frozen system, 28 Nov 2026), Acc@2f, mean of the six cells, with the timing fix:**
 
@@ -303,7 +307,7 @@ The result on unseen data matches Validation on the lab videos and is 5 points l
 than SyncNet alone only when the camera sound is badly damaged (CAM C2: +14.2 / +4.2 / +3.6 points); elsewhere it is within about 2
 points. With usable camera sound, plain sound-to-sound matching (GCC-PHAT, no ML) is more accurate than the face model, which is why the tool tries
 it first. Wrong audio accepted by itself: 1.7 % (GRID), 0.9 % (CREMA-D), 0.12 % (Shofo); the 95 % precision target of automatic
-answers is not fully kept on unseen sets (85 to 98 %). The AVA movie test was not prepared. Full tables: `docs/MODEL_CARD.md`.
+answers is not fully kept on unseen sets (85 to 98 %). The AVA movie test was not prepared. Full tables: `results/LOCKED_TEST_RESULTS_28Nov.md`.
 
 On the Calib split, M1 is equal to SyncNet (b) within about 1 point at the clean and medium levels and better at the hardest level with camera sound
 (Calib, CAM C2: +11.7 points, McNemar p = 1e-8). Video-only C2 (heavy noise + small, compressed, partly hidden
@@ -316,7 +320,7 @@ face) is the main weakness. Three seeds give a standard deviation <= 0.005 in ev
 | Data | Use | Licence / access |
 |---|---|---|
 | GRID audio-visual corpus | train / Calib / Val / test, split by speaker | CC BY 4.0 (Zenodo 3625687) |
-| AVA-ActiveSpeaker films | train (clean subset) / Val / test, split by film | CC BY 4.0 annotations, YouTube videos |
+| AVA-ActiveSpeaker films | train (clean subset) / Val, split by film (test films were not prepared) | CC BY 4.0 annotations, YouTube videos |
 | CREMA-D | test only (cross-dataset) | ODbL |
 | Shofo talking-head (TikTok) | train / Calib / Val / test, split by video (the final model uses Val and test, plus the Calib clips only to measure the +16.7 ms timing fix; train clips were used in experiments that were not adopted) | Hugging Face, gated; crops only, never redistributed |
 | MUSAN, RIRS_NOISES | noise and room echo for the degradations | OpenSLR (CC BY 4.0 / Apache 2.0) |
@@ -325,7 +329,7 @@ face) is the main weakness. Three seeds give a standard deviation <= 0.005 in ev
 ## Limitations
 
 * The offset is found reliably on clear faces; with heavy noise and a small, compressed or hidden face and no camera
-  sound (VID C2) it is right only about 13 % of the time, so the tool sends such files to manual review.
+  sound (VID C2) it is right (within 80 ms) only about 21 to 31 % of the time on the locked tests, so the tool sends such files to manual review.
 * On phone videos the confidence is often below the auto threshold, so many correct answers still come as "review".
   Step 20h tried a confidence model with one more input (does the face model's offset agree with SyncNet-alone's
   offset?), fitted on Calib with real-life clips (`scripts/fit_confidence.py --features m1_agree`), and was not kept

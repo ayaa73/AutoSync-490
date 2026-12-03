@@ -1,7 +1,7 @@
 # Model card: AutoSync (m1_mixclean_seed0)
 
-Draft of 24 Nov 2026, updated 28 Nov (80 ms window of error, final line 0.823; locked-test results of the evening of 28 Nov added). TikTok B and the hand-labelled subgroup audit are still TBD.
-All numbers below come from the Validation split.
+Describes the system frozen on 28 Nov 2026 (80 ms window of error, automatic line 0.823). Each number says whether it comes
+from Validation or from the locked tests. The extra TikTok test set (group B) and the hand-labelled subgroup audit were not run.
 
 ## What it does
 AutoSync takes a video of a talking person and a separately recorded audio file. It decides **match / no match /
@@ -22,14 +22,14 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
   fake". A good lip-sync deepfake can pass.
 - Identifying or verifying people. The model only uses mouth motion and sound.
 - Surveillance, or any decision about a person.
-- Music videos, singing, dubbed speech in another language, off-screen narrators, faces smaller than about 60 px.
+- Music videos, singing, dubbed speech in another language, off-screen narrators, faces smaller than 40 px (the tool ignores them).
 
 ## Training data
 - **GRID:** 17 speakers, studio recordings.
 - **AVA movie clips:** only clips that are clearly in sync.
 - **Splits:** by speaker or video, so the same person never appears in two splits (checked by 19y same-face leak test).
 - **Shofo real-life talking-head clips:** the final model's training and its confidence lines (Calibration = GRID + clean movie clips, 3,756 pairs) use **no** Shofo clips. Shofo is used for Validation and as the locked Test (50 creators). The Shofo Calibration clips (292) were used for one thing in the final system: measuring the +16.7 ms timing fix (median error of the face model on real-life Calib, checked on real-life Validation). Shofo train clips exist, but only in experiments that were not adopted (19m / 19p training; variant E of the 80 ms refit, line 0.807, also used Shofo Calib).
-- **CREMA-D and TikTok group B:** test only, and never looked at before the freeze.
+- **CREMA-D:** test only, never looked at before the freeze.
 
 ## Results (Validation; Acc@1f = offset within 1 frame = 40 ms, the strict column; Acc@2f = within 2 frames = 80 ms, the window of error of the decision rule)
 
@@ -66,26 +66,28 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
 
   The head is clearly better than SyncNet alone only when the camera sound is badly damaged (CAM C2: +14.2 / +4.2 / +3.6 points);
   everywhere else it is within about 2 points. When the video has usable camera sound, plain sound-to-sound matching (GCC-PHAT, no
-  ML) is more accurate than the face model (GRID 1.000 / .993, Shofo 1.000 / .989 at C0 / C1); the tool routes camera sound first and
+  ML) is more accurate than the face model on GRID (1.000 / .993) and Shofo (1.000 / .989 at C0 / C1), though not on badly damaged
+  CREMA-D camera sound (.678 against .872); the tool routes camera sound first and
   the face model matters for silent or badly damaged sound. Wrong audio accepted by itself: 80 of 4,800 pairs (1.7 %) on GRID,
   45 of 4,794 (0.9 %) on CREMA-D, 2 of 1,680 (0.12 %) on Shofo. **The 95 % precision of automatic answers fitted on Calib is not
   fully kept on unseen sets (85 to 98 %).** Confidence is under-confident on real recordings (ECE .114 Shofo, .071 CREMA-D) and well
-  calibrated on lab video (.030). The AVA movie test set was never prepared (movies are reported on Validation only). TikTok B: TBD.
-  Full tables and the 40 ms numbers: `LOCKED_TEST_RESULTS_28Nov.md` in the submission pack.
+  calibrated on lab video (.030). The AVA movie test set was never prepared (movies are reported on Validation only).
+  Full tables and the 40 ms numbers: [`results/LOCKED_TEST_RESULTS_28Nov.md`](../results/LOCKED_TEST_RESULTS_28Nov.md).
 
 ## Known limitations
-- **Hard silent videos (VID C2)** are weak (.09 on GRID, .29 on real-life). The frozen SyncNet features are the
+- **Hard silent videos (VID C2)** are weak: .21 to .31 within 80 ms on the locked tests (within 40 ms on Validation: .09 on GRID, .29 on real-life). The frozen SyncNet features are the
   bottleneck (a **representation bottleneck**): head retraining with more data, hard-example oversampling (20g),
   curriculum + focal loss (20k) and three SyncNet fine-tunes did not raise it by the 1-point bar.
-- **Automatic answers are rare on real-life clips** (about 12 % of right-file pairs). Precision of automatic answers on
-  real-life Val is .90, below the 95 % target. This is a **calibration shift** from Calibration to Val, and part of
-  it is label noise: the clips' own soundtracks are themselves 1-2 frames off.
+- **Most files still need a person.** On the locked tests the tool answered by itself for 37.7 % (GRID), 28.5 % (CREMA-D)
+  and 32.2 % (Shofo) of right-file pairs.
+- **The 95 % precision target is not fully kept on unseen data:** automatic answers were right 85 to 98 % of the time
+  (**calibration shift** from the Calibration split).
 - Multi-face videos: the tool tracks every face and picks the speaking one. Camera cuts between people can split
   tracks.
 
 ## Fairness and bias (Responsible ML)
 - **GRID:** has few speakers and no reliable gender labels, and its studio setting does not show real-life variety.
-- **Real-life data:** Shofo is English TikTok talking heads; other languages are under-represented.
+- **Real-life data:** Shofo is English TikTok talking heads; other languages and fast speech were not tested.
 - **Automatic factors (no labelling):** `scripts/clip_factors.py` measures face brightness, face sharpness, speech
   loudness, noise floor, clip length and face coverage for every held-out Shofo test video, cuts each into low / mid /
   high thirds of that set, and the same report gives the accuracy per third. The bootstrap resamples whole videos, not
@@ -96,9 +98,8 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
   factors, without correction for multiple comparisons and with 20 to 33 tracks per group, so it is an observation, not an explanation.
 - **Audit by hand-labelled groups:** `scripts/subgroup_report.py` reports the metrics per subgroup with 95 % bootstrap
   CIs and the largest gap between groups. Subgroups: light, face size, glasses, beard, people on screen, language, speech rate, perceived
-  gender, skin tone (Monk scale grouped into 3). The TikTok B test clips are labelled by two annotators. The labels
-  are perceived, not self-reported: a limitation. Groups with fewer than 5 clips are reported as "too few to judge".
-  Results: not run yet (no labels exist; to be limited to TikTok B or stated as a limitation).
+  gender, skin tone (Monk scale grouped into 3). **Not run:** no labels exist, so
+  demographic groups were not measured. This is a limitation.
 
 ## Privacy
 - **Uploads:** deleted after 6 h or on request (DELETE /api/jobs/{id}). Nothing outside the job folder is logged.
@@ -107,7 +108,7 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
 - **Report and slides:** show no third-party faces (blurred). The code repository holds no data, faces or audio; it holds only the small trained head and calibrator
   (`models/`, checked by SHA-256).
 - **Licences:** GRID CC BY 4.0, CREMA-D ODbL; Shofo is a gated dataset used under its access terms; AVA annotations
-  are CC BY 4.0 and the films are used for research only. (Check each against the dataset page before submission.)
+  are CC BY 4.0 and the films are used for research only.
 
 ## Robustness
 - **Training augmentation:** noise (MUSAN), room echo (RIRs), MP3 and video compression, small faces and a hidden
@@ -120,5 +121,5 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
 - **Mitigations:**
   - The tool never changes the picture or the sound content, only the timing.
   - The report shows the confidence and the decision.
-  - Another clip's sound is rarely synced automatically. On Val, with the current thresholds: GRID 21 of 1200
-    (same-speaker hard negatives), real-life 1 of 780, movies 0 of 258. On TikTok A: 0 of 11.
+  - Another clip's sound is rarely synced automatically. Locked tests: 80 of 4,800 wrong-file pairs (GRID), 45 of 4,794
+    (CREMA-D), 2 of 1,680 (Shofo). Validation: 47 of 1,800 (GRID), 3 of 780 (real-life). TikTok A: 0 of 11.

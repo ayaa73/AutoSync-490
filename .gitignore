@@ -16,3 +16,5 @@
 __pycache__/
 *.egg-info/
 .ipynb_checkpoints/
+.venv/
+third_party/

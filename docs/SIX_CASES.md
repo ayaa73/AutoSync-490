@@ -4,12 +4,12 @@
 |---|---|---|---|---|
 | 1 | Video with its own sound + audio file | phone video WITH its sound, laptop recording | **auto**, synced video | sound-to-sound comparison (**GCC-PHAT**), its calibrated confidence passes its threshold |
 | 2 | Silent video + audio file | the same video with its sound removed, laptop recording | the same offset as case 1 (auto or review) | the lips: **face model M1** (frozen SyncNet + our head) |
-| 3 | Wrong audio | the talk video, the recording of a DIFFERENT talk | **no match** (review is safe, auto would be wrong) | match probability below the no-match threshold (0.184) |
-| 4 | Several people | a video with 2+ faces, one talking, sound removed | the talking face is chosen, offset = the group's own sound | every face is **tracked and scored separately**; non-speakers drop out; faces that disagree go to review |
+| 3 | Wrong audio | the talk video, the recording of a DIFFERENT talk | **no match** (review is safe, auto would be wrong) | every face's match probability below the no-match threshold (0.184) |
+| 4 | Several people | a video with 2+ faces, one talking, sound removed | the talking face is chosen, offset = the group's own sound | every face is **tracked and scored separately**; non-speakers drop out; two confident faces that disagree go to review |
 | 5 | Audio earlier or later | the silent video + the laptop recording moved 1.0 s later / 0.6 s earlier | offset = case 1 + 1.0 s / − 0.6 s | the full-file **coarse search** finds the shift in both directions |
 | 6 | No face and no sound | a video with no face and no sound | **review**: "cannot judge" | no route has evidence, so the tool abstains (**reject option**) |
 
-The thresholds and the +/- final-touch buttons are explained in the README ("Decision rule").
+The thresholds are explained in the README ("How it decides").
 
 ## The two videos (TikTok mode, the team's choice on 21 Nov)
 
@@ -19,7 +19,7 @@ We use two TikTok videos instead of own recordings:
 * `group.mp4`: TWO OR MORE people in the picture (a podcast or an interview), taking turns.
 
 Both: 20 s to 3 min, no background music, no dubbing, no lip-sync trends, no fast cuts. Use TikTok group A (the
-development clips); never group B (kept closed for the final test) and never a Shofo video (used in training).
+development clips); never group B (kept closed for the final test) and never a Shofo video (already used elsewhere in the project).
 
 A TikTok has only one recording: the phone's own sound. So the "separately recorded audio file" is made from it:
 the script moves it by a known amount (talk +0.8 s, group +0.5 s, as if a second recorder had started earlier) and

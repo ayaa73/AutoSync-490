@@ -22,7 +22,7 @@ def media_process(command, **kwargs):
             lifetime.close()
 
 
-def run_media(command, *, timeout):
+def run_media(command, *, timeout=120):
     if shutil.which(command[0]) is None:
         raise FileNotFoundError(command[0])
     with media_process(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:

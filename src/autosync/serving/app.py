@@ -91,7 +91,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from autosync import constants as C
 from autosync.media import MAX_SHIFT_S, shift_and_mux
 from autosync.serving import playback, results as saved
-from autosync.serving.process import media_process
+from autosync.serving.process import media_process, run_media
 
 ROOT = Path(__file__).resolve().parents[3]
 STATIC = Path(__file__).resolve().parent / "static"
@@ -906,13 +906,13 @@ def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
     log = [f"opened the saved run {d.name}"]
     if video and audio and before is None:
         try:
-            shift_and_mux(video, audio, 0.0, out / "1_BEFORE_video_with_the_audio_file_as_given.mp4")
+            shift_and_mux(video, audio, 0.0, out / "1_BEFORE_video_with_the_audio_file_as_given.mp4", runner=run_media)
             if rep.get("offset_s") is not None and rep.get("status") != "no_match":
                 label = "synced" if rep.get("status") == "auto" else "best_guess_NEEDS_REVIEW"
                 shift_and_mux(video, audio, float(rep["offset_s"]),
-                              out / f"2_AFTER_tool_moved_audio_{float(rep['offset_s']):+.3f}s_{label}.mp4")
+                              out / f"2_AFTER_tool_moved_audio_{float(rep['offset_s']):+.3f}s_{label}.mp4", runner=run_media)
             log.append("made the BEFORE / AFTER videos for this run")
-        except RuntimeError:
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             log.append("could not make the BEFORE / AFTER videos for this run")
     for k in ("video", "audio", "synced_video", "before_video", "after_video"):
         if isinstance(rep.get(k), str):

@@ -104,8 +104,8 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
 - **Uploads:** deleted after 6 h or on request (DELETE /api/jobs/{id}). Nothing outside the job folder is logged.
 - **Optional feedback log:** stores no file names, no IP addresses and no media.
 - **Rate limiting:** kept in memory only.
-- **Report and slides:** show no third-party faces (blurred). The public code repository holds no data, faces, audio
-  or weights.
+- **Report and slides:** show no third-party faces (blurred). The code repository holds no data, faces or audio; it holds only the small trained head and calibrator
+  (`models/`, checked by SHA-256).
 - **Licences:** GRID CC BY 4.0, CREMA-D ODbL; Shofo is a gated dataset used under its access terms; AVA annotations
   are CC BY 4.0 and the films are used for research only. (Check each against the dataset page before submission.)
 

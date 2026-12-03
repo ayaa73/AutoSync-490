@@ -72,14 +72,15 @@ import os
 import logging
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
 import time
 import uuid
+import wave
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Dict, Optional
@@ -90,13 +91,19 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool     # (FastAPI's own dependency) ffprobe off the event loop
 
 from autosync import constants as C
-from autosync.media import MAX_SHIFT_S, browser_audio, shift_and_mux
+from autosync import media
+from autosync.media import MAX_SHIFT_S
 from autosync.serving import results as saved
+from autosync.serving.process import run_media, start_media
+
+browser_audio = partial(media.browser_audio, runner=run_media)
+shift_and_mux = partial(media.shift_and_mux, runner=run_media)
 
 ROOT = Path(__file__).resolve().parents[3]
 GUI = Path(__file__).resolve().parent
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".mpg", ".mpeg", ".3gp"}
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mov", ".webm", ".amr"}
+FFMPEG_MISSING = "FFmpeg is missing from the server. Install FFmpeg and add it to PATH, then try again."
 
 
 def cfg(name: str, default: str) -> str:
@@ -107,7 +114,8 @@ MODE_COOKIE = "autosync_mode"
 
 
 def _developer(request: Request) -> bool:
-    return request.cookies.get(MODE_COOKIE) == "developer" and request.headers.get("X-AutoSync-Mode") != "user"
+    return (cfg("AUTOSYNC_DEV", "") == "1" and request.cookies.get(MODE_COOKIE) == "developer"
+            and request.headers.get("X-AutoSync-Mode") != "user")
 
 
 def settings() -> Dict[str, str]:
@@ -233,18 +241,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _stop_tree(process: subprocess.Popen):
-    if os.name == "nt":
-        if process.poll() is None:
-            stop = subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=10
-            )
-            if stop.returncode and process.poll() is None:
-                raise OSError("Windows could not stop the sync process tree")
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    process.stdin.close()
     process.wait(timeout=10)
 
 
@@ -457,10 +454,9 @@ class Jobs:
         job["status"], job["started"] = "running", time.time()
         self._save(job)
         env = {**os.environ, "TMP": str(temp), "TEMP": str(temp), "TMPDIR": str(temp)}
-        process = subprocess.Popen(
+        process = start_media(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-            cwd=str(ROOT), bufsize=1, env=env, start_new_session=os.name != "nt",
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            cwd=str(ROOT), bufsize=1, env=env,
         )
         self.processes[job["id"]] = process
         return process
@@ -504,6 +500,7 @@ class Jobs:
                         LOGGER.exception("Could not stop failed AutoSync job %s", job["id"])
                     self._record_failure(job, exc)
         finally:
+            process.stdin.close()
             with self.lock:
                 self.processes.pop(job["id"], None)
 
@@ -581,9 +578,11 @@ def _job_summary(job: dict, developer: bool = False) -> dict:
     steps = job.get("steps", [])
     started = job.get("started")
     seconds = round(time.time() - started, 1) if started is not None and job["status"] == "running" else job.get("seconds")
+    names = {kind: str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+             for kind, name in job.get("names", {}).items()}
     return {"job_id": jid, "status": job["status"], "queue_position": waiting_position,
             "position": waiting_position + int(running) if waiting_position else (1 if job["status"] == "running" else None),
-            "names": job.get("names", {}), "sizes": job.get("sizes", {}), "created": job["created"],
+            "names": names, "sizes": job.get("sizes", {}), "created": job["created"],
             "started": started, "finished": job.get("finished"), "seconds": seconds,
             **({"current_step": dict(steps[-1]) if steps else None,
                 "last_log_at": job.get("last_log_at"), "error": job.get("error")} if developer else {})}
@@ -688,6 +687,8 @@ def _job_page(jid: Optional[str]) -> str:
 def select_mode(mode: str = Form(...), job: Optional[str] = Form(None)):
     if mode not in {"user", "developer"}:
         raise HTTPException(400, "Unknown mode")
+    if mode == "developer" and cfg("AUTOSYNC_DEV", "") != "1":
+        raise HTTPException(404, "Not found")
     response = RedirectResponse(_job_page(job), status_code=303)
     response.set_cookie(MODE_COOKIE, mode, max_age=365 * 24 * 60 * 60, httponly=True, samesite="lax")
     return response
@@ -701,7 +702,7 @@ def page(request: Request):
 
 @app.get("/dev", include_in_schema=False)
 def developer_page(job: Optional[str] = None):
-    return RedirectResponse(_job_page(job), status_code=303)
+    return select_mode("developer", job)
 
 
 @app.get("/dev/assets/diagnostics.js", include_in_schema=False)
@@ -750,6 +751,7 @@ def _gui_page(developer: bool) -> str:
         dev_badge='<span class="badge dev-badge">DEV</span>' if developer else "",
         user_pressed=str(not developer).lower(),
         developer_pressed=str(developer).lower(),
+        developer_hidden="" if cfg("AUTOSYNC_DEV", "") == "1" else " hidden",
         tab_group='role="group"' if developer else 'role="tablist"',
         sync_tab='aria-pressed="true"' if developer else 'role="tab" aria-selected="true"',
         saved_tab=saved_tab,
@@ -837,6 +839,8 @@ async def sync(request: Request,
         await _save(video, vpath, float(s["max_mb"]))
         await _save(audio, apath, float(s["max_mb"]))
         if probe_state()["upload_checks"]:
+            if not developer and shutil.which("ffmpeg") is None:
+                raise HTTPException(503, FFMPEG_MISSING)
             await run_in_threadpool(check_upload, vpath, "video", lim["max_seconds"])
             await run_in_threadpool(check_upload, apath, "audio", lim["max_seconds"])
     except HTTPException:
@@ -934,20 +938,31 @@ def _done_or_409(job: dict):
 
 
 @app.get("/api/jobs/{jid}/audio")
-def job_audio(jid: str):
+def job_audio(jid: str, direct: bool = False):
     """The audio file in a format every browser plays: the page plays it next to the muted video, moved by the
     offset the person is trying out, so each +/- press is heard at once (nothing is rendered)."""
     job = _job_or_404(jid)
     _done_or_409(job)
     if not job.get("audio"):
         raise HTTPException(404, "this run has no audio file to preview")
+    recording = Path(job["audio"])
+    if direct and recording.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(recording)) as wav:
+                if wav.getnframes() and wav.getsampwidth() in (1, 2, 3, 4):
+                    return FileResponse(recording, media_type="audio/wav")
+        except (OSError, EOFError, wave.Error):
+            pass
     dst = Path(job["dir"]) / "in" / "preview_audio.m4a"
     dst.parent.mkdir(parents=True, exist_ok=True)
     with job.setdefault("_audio_lock", threading.Lock()):
         if not dst.is_file():
             try:
                 browser_audio(job["audio"], dst)
-            except RuntimeError:
+            except FileNotFoundError as exc:
+                raise HTTPException(503, FFMPEG_MISSING) from exc
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                dst.unlink(missing_ok=True)
                 raise HTTPException(422, "this audio file cannot be converted for the preview")
     return FileResponse(dst, media_type="audio/mp4")
 
@@ -957,18 +972,23 @@ def job_adjust(request: Request, jid: str,
                offset_s: float = Form(..., description="audio-file time under the first video frame, s")):
     """The user's final touch: render the video with the offset chosen by hand (+/- buttons). Same convention and
     same ffmpeg step as the tool (positive: the audio file started earlier, its start is cut)."""
-    _rate_limit(request)
     job = _job_or_404(jid)
     _done_or_409(job)
     if not (job.get("video") and job.get("audio")):
         raise HTTPException(404, "this run has no video and audio file to adjust")
-    if not (abs(offset_s) <= MAX_SHIFT_S):           # also refuses NaN
-        raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
-    target = round(offset_s, 4)
-    digits = 3 if target == round(target, 3) else 4
-    with job.setdefault("_adjust_lock", threading.Lock()):
+    lock = job.setdefault("_adjust_lock", threading.Lock())
+    if not lock.acquire(blocking=False):
+        raise HTTPException(409, "A video update is in progress.", headers={"Retry-After": "1"})
+    try:
+        _rate_limit(request)
+        if not (abs(offset_s) <= MAX_SHIFT_S):       # also refuses NaN
+            raise HTTPException(400, f"Choose an audio shift between -{MAX_SHIFT_S:g} and +{MAX_SHIFT_S:g} seconds.")
+        target = round(offset_s, 4)
+        digits = 3 if target == round(target, 3) else 4
         updated = _render_adjustment(job, target, digits)
-        return updated if _developer(request) else _job_payload(job)
+        return updated if _developer(request) else {**_job_payload(job), **updated}
+    finally:
+        lock.release()
 
 
 @app.post("/api/jobs/{jid}/nudge/{direction}")
@@ -997,9 +1017,19 @@ def _render_adjustment(job: dict, offset_s: float, digits: int = 3) -> dict:
     revision = uuid.uuid4().hex
     pending = out / f".render-{revision}.mp4"
     try:
-        shift_and_mux(job["video"], job["audio"], offset_s, pending)
+        duration = (ffprobe(Path(job["audio"])) or {}).get("duration") if offset_s > 0 else None
+        if duration is not None and offset_s >= duration:
+            run_media(["ffmpeg", "-y", "-v", "error", "-i", job["video"], "-f", "lavfi", "-i",
+                       "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0",
+                       "-c:v", "copy", "-c:a", "aac", "-shortest", str(pending)])
+        else:
+            shift_and_mux(job["video"], job["audio"], offset_s, pending)
         pending.replace(dst)
-    except (OSError, RuntimeError) as exc:
+    except FileNotFoundError as exc:
+        if shutil.which("ffmpeg") is None:
+            raise HTTPException(503, FFMPEG_MISSING) from exc
+        raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         raise HTTPException(422, "Could not make the updated video. Please try again.") from exc
     finally:
         pending.unlink(missing_ok=True)
@@ -1112,7 +1142,7 @@ def results_open(run: str = Form(...), truth_s: Optional[float] = Form(None)):
                 shift_and_mux(video, audio, float(rep["offset_s"]),
                               out / f"2_AFTER_tool_moved_audio_{float(rep['offset_s']):+.3f}s_{label}.mp4")
             log.append("made the BEFORE / AFTER videos for this run")
-        except RuntimeError:
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             log.append("could not make the BEFORE / AFTER videos for this run")
     for k in ("video", "audio", "synced_video", "before_video", "after_video"):
         if isinstance(rep.get(k), str):

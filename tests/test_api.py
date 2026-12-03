@@ -2,7 +2,10 @@
 import json
 import sys
 import time
+import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -35,6 +38,7 @@ rep = {"match": "yes", "status": "auto", "offset_s": 2.0, "confidence": 0.93, "m
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOSYNC_DEV", "1")
     sn = tmp_path / "sn"
     (sn / "data").mkdir(parents=True)
     (sn / "detectors" / "s3fd" / "weights").mkdir(parents=True)
@@ -173,6 +177,72 @@ def test_user_output_keeps_editing_and_history_without_diagnostics(review_job):
     assert c.get(f"{path}/media/synced.mp4").content == b"render 7"
 
 
+def test_flag_off_keeps_job_state_and_history_public_even_with_developer_cookie(review_job, monkeypatch):
+    from autosync.serving import app
+
+    c, jid, _ = review_job
+    path = f"/api/jobs/{jid}"
+    assert c.get("/dev").status_code == 200
+    assert c.get(path).json()["report"]["thresholds"]
+    assert c.get(path + "/files/report.json").status_code == 200
+    with app.JOBS.lock:
+        app.JOBS.jobs[jid]["names"]["video"] = "C:\\private\\clip.mp4"
+    monkeypatch.delenv("AUTOSYNC_DEV")
+    for query in ("", "?view=developer", "?view=forged"):
+        for endpoint in (path, "/api/jobs", "/api/jobs/active"):
+            response = c.get(endpoint + query, headers={"X-AutoSync-Mode": "developer"})
+            assert response.status_code == 200
+            assert not any(term in response.text for term in ("full_log", "thresholds", "report", "private"))
+        assert c.get(path + "/files/report.json" + query).status_code == 404
+    assert c.get("/api/jobs").json()[0]["names"]["video"] == "clip.mp4"
+    assert c.get("/dev").status_code == 404
+    assert c.post("/mode", data={"mode": "developer"}).status_code == 404
+
+
+def test_pcm_preview_uses_byte_ranges_without_conversion(review_job):
+    from autosync.serving import app
+
+    c, jid, _ = review_job
+    with wave.open(app.JOBS.get(jid)["audio"], "wb") as recording:
+        recording.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        recording.writeframes(b"\x00" * 100)
+    response = c.get(f"/api/jobs/{jid}/audio?direct=true", headers={"Range": "bytes=0-11"})
+    assert response.status_code == 206
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.content.startswith(b"RIFF") and response.content[8:] == b"WAVE"
+
+
+def test_export_burst_retries_latest_offset(review_job, monkeypatch):
+    from autosync.serving import app
+
+    c, jid, _ = review_job
+    url = f"/api/jobs/{jid}/adjust"
+    started, release = Event(), Event()
+
+    def render(_video, _audio, shift, destination):
+        started.set()
+        assert release.wait(10)
+        destination.write_bytes(str(shift).encode())
+
+    monkeypatch.setattr(app, "shift_and_mux", render)
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(c.post, url, data={"offset_s": "0"})
+        try:
+            assert started.wait(5)
+            for ms in range(10, 500, 10):
+                response = c.post(url, data={"offset_s": str(ms / 1000)})
+                assert response.status_code == 409 and response.headers["Retry-After"] == "1"
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+    response = c.post(url, data={"offset_s": "0.49"})
+    assert response.status_code == 200
+    result = response.json()
+    assert {"offset_s", "tool_offset_s", "change_s", "file"} <= result.keys()
+    assert result["offset_s"] == 0.49
+    assert c.get(f"/api/jobs/{jid}/media/synced.mp4").content == b"0.49"
+
+
 def test_developer_mode_persists_and_includes_diagnostics_and_nudge_details(review_job):
     c, job, _ = review_job
     path = f"/api/jobs/{job}"
@@ -237,6 +307,35 @@ def _real_media(tmp):
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", str(v)], check=True)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", str(a)], check=True)
     return v.read_bytes(), a.read_bytes()
+
+
+def test_user_accepts_silent_video_and_preserves_large_offset(client, monkeypatch):
+    c, tmp = client
+    video, audio = _real_media(tmp)
+    c.cookies.clear()
+    monkeypatch.setenv("AUTOSYNC_PROBE", "1")
+    files = {"video": ("silent.mp4", video), "audio": ("track.wav", audio)}
+    response = c.post("/api/sync", files=files)
+    assert response.status_code == 202
+    jid = response.json()["job_id"]
+    wait(c, jid)
+    path = f"/api/jobs/{jid}/adjust"
+    result = c.post(path, data={"offset_s": "11"})
+    assert result.status_code == 200 and result.json()["offset_s"] == 11
+    assert abs(_duration(tmp / "jobs" / jid / "out" / result.json()["file"]) - 2.0) < .15
+    invalid = c.post(path, data={"offset_s": "601"})
+    assert invalid.status_code == 400 and "-600 and +600 seconds" in invalid.json()["detail"]
+
+
+def test_user_message_identifies_missing_ffmpeg(client, monkeypatch):
+    from autosync.serving import app
+
+    c, _ = client
+    c.cookies.clear()
+    monkeypatch.setenv("AUTOSYNC_PROBE", "1")
+    monkeypatch.setattr(app.shutil, "which", lambda name: name if name == "ffprobe" else None)
+    response = c.post("/api/sync", files={"video": ("clip.mp4", b"vid"), "audio": ("clip.wav", b"aud")})
+    assert response.status_code == 503 and "FFmpeg is missing" in response.json()["detail"]
 
 
 def _duration(path):

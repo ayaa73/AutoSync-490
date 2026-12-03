@@ -26,6 +26,15 @@ GUI_SCRIPT = REPO / "src" / "autosync" / "serving" / "static" / "sync.js"
 
 # ---- 1. the page ----------------------------------------------------------------------------------------------------
 
+def test_dashboard_modes_declare_favicon(client):
+    c, _ = client
+    c.cookies.clear()
+    for path in ("/", "/dev"):
+        response = c.get(path)
+        assert response.status_code == 200
+        assert '<link rel="icon" href="data:,">' in response.text
+
+
 def test_gui_modes_share_the_theme(client):
     c, _ = client
     theme_urls = set()
@@ -103,7 +112,7 @@ def fake_install(tmp, tol_frames=2, theta=0.75):
 
 def clean_env(tmp, tool):
     env = {k: v for k, v in os.environ.items() if not k.startswith("AUTOSYNC_")}
-    env.update({"AUTOSYNC_TOOL": str(tool), "AUTOSYNC_WORK": str(tmp / "jobs"), "AUTOSYNC_PROBE": "0",
+    env.update({"AUTOSYNC_TOOL": str(tool), "AUTOSYNC_WORK": str(tmp / "jobs"), "AUTOSYNC_PROBE": "0", "AUTOSYNC_DEV": "1",
                 "PYTHONUNBUFFERED": "1"})
     return env
 

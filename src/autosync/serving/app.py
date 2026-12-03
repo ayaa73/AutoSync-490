@@ -77,6 +77,7 @@ import sys
 import threading
 import time
 import uuid
+import wave
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import partial
@@ -934,13 +935,21 @@ def _done_or_409(job: dict):
 
 
 @app.get("/api/jobs/{jid}/audio")
-def job_audio(jid: str):
+def job_audio(jid: str, direct: bool = False):
     """The audio file in a format every browser plays: the page plays it next to the muted video, moved by the
     offset the person is trying out, so each +/- press is heard at once (nothing is rendered)."""
     job = _job_or_404(jid)
     _done_or_409(job)
     if not job.get("audio"):
         raise HTTPException(404, "this run has no audio file to preview")
+    recording = Path(job["audio"])
+    if direct and recording.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(recording)) as wav:
+                if wav.getnframes() and wav.getsampwidth() in (1, 2, 3, 4):
+                    return FileResponse(recording, media_type="audio/wav")
+        except (OSError, EOFError, wave.Error):
+            pass
     dst = Path(job["dir"]) / "in" / "preview_audio.m4a"
     dst.parent.mkdir(parents=True, exist_ok=True)
     with job.setdefault("_audio_lock", threading.Lock()):
@@ -948,6 +957,7 @@ def job_audio(jid: str):
             try:
                 browser_audio(job["audio"], dst)
             except (OSError, RuntimeError, subprocess.SubprocessError):
+                dst.unlink(missing_ok=True)
                 raise HTTPException(422, "this audio file cannot be converted for the preview")
     return FileResponse(dst, media_type="audio/mp4")
 

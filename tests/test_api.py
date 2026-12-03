@@ -2,6 +2,7 @@
 import json
 import sys
 import time
+import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -196,6 +197,19 @@ def test_flag_off_keeps_job_state_and_history_public_even_with_developer_cookie(
     assert c.get("/api/jobs").json()[0]["names"]["video"] == "clip.mp4"
     assert c.get("/dev").status_code == 404
     assert c.post("/mode", data={"mode": "developer"}).status_code == 404
+
+
+def test_pcm_preview_uses_byte_ranges_without_conversion(review_job):
+    from autosync.serving import app
+
+    c, jid, _ = review_job
+    with wave.open(app.JOBS.get(jid)["audio"], "wb") as recording:
+        recording.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        recording.writeframes(b"\x00" * 100)
+    response = c.get(f"/api/jobs/{jid}/audio?direct=true", headers={"Range": "bytes=0-11"})
+    assert response.status_code == 206
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.content.startswith(b"RIFF") and response.content[8:] == b"WAVE"
 
 
 def test_export_burst_retries_latest_offset(review_job, monkeypatch):

@@ -227,7 +227,7 @@ async function poll(initial = false, knownQueue = null) {
     if (version === pollVersion) {
       initializing = false;
       updateUpload();
-      timer = setTimeout(poll, job || activeJobs().length ? 2000 : 5000);
+      timer = setTimeout(poll, activeJobs().length ? 900 : job ? 2000 : 5000);
     }
   }
 }
@@ -360,7 +360,8 @@ function startTouch(data) {
   toolOff = data.edit.original_s;
   cur = data.edit.current_s;
   V().src = `/api/jobs/${data.job_id}/media/before.mp4`;
-  A().src = `/api/jobs/${data.job_id}/audio`;
+  A().dataset.fallback = `/api/jobs/${data.job_id}/audio`;
+  A().src = A().dataset.fallback + "?direct=true";
   $("t_status").textContent = data.outcome.badge === "No match"
     ? "AutoSync found no match, so the start point is 0 s (the audio as given)." : "";
   showOff();
@@ -437,6 +438,10 @@ quickButtons.forEach(button => button.addEventListener("click", () => {
 
 ["play", "seeked", "timeupdate"].forEach(event => V().addEventListener(event, () => follow(event !== "timeupdate")));
 ["pause", "ended"].forEach(event => V().addEventListener(event, () => A().pause()));
+A().addEventListener("error", () => {
+  const fallback = A().dataset.fallback;
+  if (fallback && A().getAttribute("src") !== fallback) A().src = fallback;
+});
 $("touch").querySelectorAll(".nudge button").forEach(button => button.addEventListener("click", () => {
   cur = Math.round((cur + Number(button.dataset.d)) * 10000) / 10000;
   showOff();

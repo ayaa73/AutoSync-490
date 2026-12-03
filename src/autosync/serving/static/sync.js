@@ -51,6 +51,7 @@ async function request(url, options) {
   if (!response.ok) {
     const error = new Error(typeof data.detail === "string" ? data.detail : response.statusText);
     error.status = response.status;
+    error.retryAfter = Number(response.headers.get("Retry-After"));
     throw error;
   }
   return data;
@@ -391,7 +392,18 @@ async function updateVideo(endpoint, message, options = {}) {
   buttons.forEach(button => { button.disabled = true; });
   message.textContent = "Updating the video...";
   try {
-    const reply = await request(`/api/jobs/${id}/${endpoint}`, { method: "POST", ...options });
+    const url = `/api/jobs/${id}/${endpoint}`;
+    const deadline = performance.now() + 150000;
+    let reply;
+    while (job === id && !reply) {
+      try {
+        reply = await request(url, { method: "POST", ...options });
+      } catch (error) {
+        if (endpoint !== "adjust" || error.status !== 409 || !error.retryAfter ||
+            performance.now() >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, error.retryAfter * 1000));
+      }
+    }
     if (job !== id) return;
     const updated = reply.media ? reply : await request(`/api/jobs/${id}`);
     if (job !== id) return;

@@ -2,7 +2,9 @@
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -194,6 +196,37 @@ def test_flag_off_keeps_job_state_and_history_public_even_with_developer_cookie(
     assert c.get("/api/jobs").json()[0]["names"]["video"] == "clip.mp4"
     assert c.get("/dev").status_code == 404
     assert c.post("/mode", data={"mode": "developer"}).status_code == 404
+
+
+def test_export_burst_retries_latest_offset(review_job, monkeypatch):
+    from autosync.serving import app
+
+    c, jid, _ = review_job
+    url = f"/api/jobs/{jid}/adjust"
+    started, release = Event(), Event()
+
+    def render(_video, _audio, shift, destination):
+        started.set()
+        assert release.wait(10)
+        destination.write_bytes(str(shift).encode())
+
+    monkeypatch.setattr(app, "shift_and_mux", render)
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(c.post, url, data={"offset_s": "0"})
+        try:
+            assert started.wait(5)
+            for ms in range(10, 500, 10):
+                response = c.post(url, data={"offset_s": str(ms / 1000)})
+                assert response.status_code == 409 and response.headers["Retry-After"] == "1"
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+    response = c.post(url, data={"offset_s": "0.49"})
+    assert response.status_code == 200
+    result = response.json()
+    assert {"offset_s", "tool_offset_s", "change_s", "file"} <= result.keys()
+    assert result["offset_s"] == 0.49
+    assert c.get(f"/api/jobs/{jid}/media/synced.mp4").content == b"0.49"
 
 
 def test_developer_mode_persists_and_includes_diagnostics_and_nudge_details(review_job):

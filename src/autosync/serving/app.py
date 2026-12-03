@@ -957,18 +957,23 @@ def job_adjust(request: Request, jid: str,
                offset_s: float = Form(..., description="audio-file time under the first video frame, s")):
     """The user's final touch: render the video with the offset chosen by hand (+/- buttons). Same convention and
     same ffmpeg step as the tool (positive: the audio file started earlier, its start is cut)."""
-    _rate_limit(request)
     job = _job_or_404(jid)
     _done_or_409(job)
     if not (job.get("video") and job.get("audio")):
         raise HTTPException(404, "this run has no video and audio file to adjust")
-    if not (abs(offset_s) <= MAX_SHIFT_S):           # also refuses NaN
-        raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
-    target = round(offset_s, 4)
-    digits = 3 if target == round(target, 3) else 4
-    with job.setdefault("_adjust_lock", threading.Lock()):
+    lock = job.setdefault("_adjust_lock", threading.Lock())
+    if not lock.acquire(blocking=False):
+        raise HTTPException(409, "A video update is in progress.", headers={"Retry-After": "1"})
+    try:
+        _rate_limit(request)
+        if not (abs(offset_s) <= MAX_SHIFT_S):       # also refuses NaN
+            raise HTTPException(400, f"offset_s must be between -{MAX_SHIFT_S:.0f} and +{MAX_SHIFT_S:.0f} s")
+        target = round(offset_s, 4)
+        digits = 3 if target == round(target, 3) else 4
         updated = _render_adjustment(job, target, digits)
-        return updated if _developer(request) else _job_payload(job)
+        return updated if _developer(request) else {**_job_payload(job), **updated}
+    finally:
+        lock.release()
 
 
 @app.post("/api/jobs/{jid}/nudge/{direction}")

@@ -27,7 +27,7 @@ review**, estimates the **time offset** between them (25 fps, 40 ms per frame), 
 ## Training data
 - **GRID:** 17 speakers, studio recordings.
 - **AVA movie clips:** only clips that are clearly in sync.
-- **Splits:** by speaker or video, so the same person never appears in two splits (checked by 19y same-face leak test).
+- **Splits:** by speaker or video, so the same video or speaker never appears in two splits. Shofo has no creator labels; a same-face screening script exists (`scripts/same_face_check.py`, step 19y) but its output was not saved, so we cannot rule out that a creator appears in both training and test.
 - **Shofo real-life talking-head clips:** the final model's training and its confidence lines (Calibration = GRID + clean movie clips, 3,756 pairs) use **no** Shofo clips. Shofo is used for Validation and as the locked Test (50 creators). The Shofo Calibration clips (292) were used for one thing in the final system: measuring the +16.7 ms timing fix (median error of the face model on real-life Calib, checked on real-life Validation). Shofo train clips exist, but only in experiments that were not adopted (19m / 19p training; variant E of the 80 ms refit, line 0.807, also used Shofo Calib).
 - **CREMA-D and TikTok group B:** test only, and never looked at before the freeze.
 

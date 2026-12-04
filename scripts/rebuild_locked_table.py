@@ -1,7 +1,7 @@
 """Rebuild the locked-test headline table (Acc@2f = within 80 ms) from the per-clip files.
 
 Run:  python scripts/rebuild_locked_table.py
-Reads results/per_clip/T1_grid.csv.gz and T_crema.csv.gz (and T_shofo.csv.gz if present).
+Reads results/per_clip/T1_grid.csv.gz and T_crema.csv.gz.
 Only right-file pairs (is_match == 1) are scored. AutoSync = m1_err_s plus the +16.7 ms
 timing fix; SyncNet alone = b_err_s. Expected (results/LOCKED_TEST_RESULTS_28Nov.md):
 GRID .755 vs .729, CREMA-D .795 vs .779, Shofo .795 vs .791 (tolerance: +/- .001).

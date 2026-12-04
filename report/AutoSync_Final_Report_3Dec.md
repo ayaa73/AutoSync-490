@@ -133,7 +133,7 @@ Both smaller heads (33,313 and 96,033 parameters) lost to the final head under r
 
 ## 10. Working Application
 
-**Fresh Representative Task:** The reviewer can complete a fresh task through the interface. By running `python scripts/run_gui.py` or using the Docker container, the reviewer opens a local web page. The application is run locally from the GitHub repository; there is no hosted website.
+**Fresh Representative Task:** The reviewer can complete a fresh task through the interface. By running `python scripts/run_gui.py` or using the Docker container, the reviewer opens a local web page. The application is run locally from the GitHub repository; there is no hosted website, which the course professor agreed to when we asked.
 
 **Verification:** The reviewer uploads a video and an audio file. The page displays the decision (Auto/Review/No Match), the exact offset, the confidence, and the specific threshold rule that fired. It plays the BEFORE and AFTER videos side-by-side. The reviewer can then use the +/- final touch buttons to nudge the audio by 10 ms or 1 frame, hear the change live, and render the final version, verifying the output against the expected result.
 

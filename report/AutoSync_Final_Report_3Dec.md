@@ -4,6 +4,26 @@
 **Team:** rabab Kanaan and Aya Halawi
 **Date:** December 3, 2026
 
+## Where to Find Each Criterion
+
+Repository: https://github.com/ayaa73/AutoSync-490 (public). Section numbers below are the sections of this report; one command checks the model and one command rebuilds the main comparison (see `REVIEWER.md` in the repository).
+
+| # | Criterion | Answered in | Evidence in the repository |
+|---|---|---|---|
+| 1 | User and problem | Section 1 | Angie's recorded account (YouTube link in Section 1); sources listed in Section 1 |
+| 2 | Definition of success | Section 2 | Section 2 (95% target, 80 ms window); `docs/SIX_CASES.md` |
+| 3 | Current alternative | Section 3 | `src/autosync/baselines/gcc_phat.py`; `results/LOCKED_TEST_RESULTS_28Nov.md` (GCC-PHAT, SyncNet alone) |
+| 4 | ML design decision | Section 4 | `results/C_experiments_not_adopted_26Nov.md`; `results/RESEARCH_LOG.md`; `scripts/match_ablation.py`; `scripts/compare_models.py` |
+| 5 | Data and test validity | Section 5 | `src/autosync/data/splits.py`; `scripts/same_face_check.py`; `models/FREEZE.json` (freeze record) |
+| 6 | Measured user outcome | Section 6 | `results/LOCKED_TEST_RESULTS_28Nov.md`; per-clip files in `results/per_clip/` |
+| 7 | Failure analysis | Section 7 | `scripts/why_low_confidence.py`; `results/DEMO_V2_RESULTS_28Nov.md` |
+| 8 | Approved constraint | Section 8 | `docs/LOAD_TEST.md`; `results/LOAD_TEST_RESULTS_29Nov.md` |
+| 9 | Responsible ML | Section 9 | `docs/MODEL_CARD.md`; `scripts/subgroup_report.py` |
+| 10 | Working application | Section 10 | `Dockerfile`; `src/autosync/serving/`; `scripts/run_gui.py`; `README.md` (Run it); `docs/screenshots/` |
+| 11 | End-to-end reliability | Section 11 | `tests/test_api_robust.py`; `results/DEMO_V2_RESULTS_28Nov.md`; `results/LOAD_TEST_RESULTS_29Nov.md`; demo video links in Section 11 |
+| 12 | Recommendation and depth | Section 12 | Section 12; `results/RESEARCH_LOG.md` (the full chain of decisions) |
+| 13 | Independent reproduction | Section 13 | `scripts/rebuild_locked_table.py` with `results/per_clip/`; `models/SHA256SUMS`; `REVIEWER.md`; `CONTRIBUTIONS.md` (who did what) |
+
 ## 1. User and Problem
 
 **The User and the Task:** The primary users of AutoSync are filmmakers, podcasters, reel creators, influencers, and video editors who routinely record audio and video on separate devices (dual-system sound). Industry workflow guides describe recording sound separately as the typical modern practice, and note that the two recordings must then be synced in post-production (No Film School, 2020). Manual audio-video synchronization is therefore a common and time-consuming step in post-production.

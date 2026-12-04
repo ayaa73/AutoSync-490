@@ -86,6 +86,8 @@ Both smaller heads (33,313 and 96,033 parameters) lost to the final head under r
 
 **Evaluation Inputs Match Point-of-Use:** To ensure evaluation inputs match real-world use, we applied synthetic recorders (MUSAN noise, RIR room echo, MP3 compression, face occlusion) to create three damage levels (C0, C1, C2). The locked test sets were opened exactly once, after a freeze record stored the model and calibrator SHA-256 fingerprints. Every keep rule for an experiment was written before its result was known.
 
+**Manual Check on Real Phone Videos:** Besides the locked tests, we tested 27 real TikTok videos by hand, one at a time, in the application running locally, and looked at each result on screen. The application deletes uploaded files after 6 hours, so these videos and their outputs are not kept and we report no numbers for them. The numbered result for real phone video is the Shofo locked test (50 held-out TikTok creators) and the TikTok A check (11 clips, 44 shifted cases) in Section 4.
+
 ## 6. Measured User Outcome
 
 **Task Outcome vs. Baseline:** On the locked held-out test sets, the mean Acc@2f (within 80 ms) over six damage conditions was: GRID .755, CREMA-D .795, Shofo .795. SyncNet alone scored .729, .779, and .791.

@@ -4,6 +4,14 @@ AutoSync lines up a video with a separately recorded audio file. It tells you wh
 
 EECE 490 project by Rabab Kanaan and Aya Halawi.
 
+## For the professor
+
+Here are the demos. Feel free to try it out yourself (see the steps below).
+
+- [Final report](report/AutoSync_Final_Report_3Dec.pdf) (the main demo links are in Sections 1 and 11)
+- [Demo links](report/AutoSync_Demo_Links.docx), a separate document added for easier access
+- [Presentation slides](report/AutoSync_Presentation.pptx)
+
 ## 1. Install these first
 
 | Program | Windows | macOS | Ubuntu / Debian |

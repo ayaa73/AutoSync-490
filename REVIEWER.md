@@ -4,22 +4,26 @@ One page that points to the evidence for each part of the project.
 
 ## Check the model in one command
 
+You need Python 3.11, Git and FFmpeg (see `README.md`, step 1). Run these in a fresh clone, inside a virtual
+environment (`README.md`, step 3).
+
 ```bash
 pip install --index-url https://download.pytorch.org/whl/cpu torch
-pip install -r docker/requirements-serve.txt -e ".[dev]"      # as in README.md, Install
-python -m pytest -q      # README states 308 tests (5 skipped where a library is missing), about 2-3 min on a CPU
-python - <<'PY'
-import hashlib
-print(hashlib.sha256(open("models/best.pt","rb").read()).hexdigest())
-PY
-# expected: 37e786749d5e685a8a0aa5ec5ed151d93e23e2e768805a2ea8340614082f9756   (equals models/FREEZE.json)
+pip install -r docker/requirements-serve.txt pytest httpx matplotlib -e .
+python -m pytest -q
+python -c "import hashlib; print(hashlib.sha256(open('models/best.pt','rb').read()).hexdigest())"
 ```
+
+Expected from the tests: no failures. On GitHub (Linux, Python 3.11, commit fc859c4): 324 passed, 7 skipped.
+
+Expected from the last line (equals `models/FREEZE.json`):
+`37e786749d5e685a8a0aa5ec5ed151d93e23e2e768805a2ea8340614082f9756`
 
 ## What the tool does
 
 Input: one video and one separate audio file. Output: match yes/no, offset, a calibrated confidence, and one of three
 answers (automatic, review, no match), plus a synced video for automatic answers. See `README.md` for install, the
-Docker image, the web page and the command line.
+web page and the Docker image.
 
 ## Where the evidence is
 
@@ -33,7 +37,7 @@ Docker image, the web page and the command line.
 | Failure analysis | Report Section 7; `scripts/why_low_confidence.py`; `results/DEMO_V2_RESULTS_28Nov.md` |
 | Approved constraint | Report Section 8; `docs/LOAD_TEST.md`; `results/LOAD_TEST_RESULTS_29Nov.md` |
 | Responsible ML | Report Section 9; `docs/MODEL_CARD.md`; `scripts/subgroup_report.py` |
-| Working application | `Dockerfile`, `src/autosync/serving/`, `README.md` (Start it); screenshots in `docs/screenshots/` |
+| Working application | `Dockerfile`, `src/autosync/serving/`, `README.md` (Run it); screenshots in `docs/screenshots/` |
 | End-to-end reliability | Report Section 11; `tests/test_api_robust.py`; `results/` demo and load test |
 | Recommendation | Report Section 12 |
-| Independent reproduction | `README.md` (reproduce), `notebooks/`, `models/SHA256SUMS`, `CONTRIBUTIONS.md` |
+| Independent reproduction | `README.md` (install and run), `notebooks/`, `models/SHA256SUMS`, `CONTRIBUTIONS.md` |

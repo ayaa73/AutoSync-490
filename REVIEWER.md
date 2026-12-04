@@ -36,4 +36,4 @@ Docker image, the web page and the command line.
 | Working application | `Dockerfile`, `src/autosync/serving/`, `README.md` (Start it); screenshots in `docs/screenshots/` |
 | End-to-end reliability | Report Section 11; `tests/test_api_robust.py`; `results/` demo and load test |
 | Recommendation | Report Section 12 |
-| Independent reproduction | `README.md` (reproduce), `notebooks/`, `models/SHA256SUMS`, `CONTRIBUTIONS.md` |
+| Independent reproduction | `README.md` (reproduce), `notebooks/` (`autosync_colab_submission.ipynb`: experiment steps, plus section 26 to run the final app; saved results are in `results/`), `models/SHA256SUMS`, `CONTRIBUTIONS.md` |

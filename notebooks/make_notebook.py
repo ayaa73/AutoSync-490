@@ -86,14 +86,14 @@ if os.path.exists(f'{PERSIST}/processed/ava_proc.tar'):
     !tar -xf {PERSIST}/processed/ava_proc.tar -C /content/data
 if os.path.exists(f'{PERSIST}/processed/packed_grid.tar'):
     !tar -xf {PERSIST}/processed/packed_grid.tar -C /content
-# Aya's test + calib crops, through the shortcut to her shared folder (renamed autosync_aya)
+# test + calib crops, through the shortcut to the second shared folder (renamed autosync_aya)
 if os.path.exists('/content/drive/MyDrive/autosync_aya/processed/grid_proc_aya.tar'):
     !tar -xf /content/drive/MyDrive/autosync_aya/processed/grid_proc_aya.tar -C /content/data
-# ... or, in Aya's own Colab, her crops on her own Drive
+# ... or, on the second account, the crops on its own Drive
 elif os.path.exists(f'{PERSIST}/processed/grid_proc_aya.tar'):
     !tar -xf {PERSIST}/processed/grid_proc_aya.tar -C /content/data
 
-# per-speaker files (new saving since 5 Nov): own crops, and Aya's through the shortcut
+# per-speaker files (new saving since 5 Nov): own crops, and the other account's through the shortcut
 for name, dest in [('grid_proc', f'{PERSIST}/processed/grid_proc_parts'),
                    ('grid_proc_aya', f'{PERSIST}/processed/grid_proc_aya_parts'),
                    ('grid_proc_aya', '/content/drive/MyDrive/autosync_aya/processed/grid_proc_aya_parts'),
@@ -113,7 +113,7 @@ PRE_GRID = [p for p in ['/content/data/grid_proc/preprocessed.csv', '/content/da
 print('GRID raw videos   :', sorted(os.listdir('/content/data/raw/grid')) or 'none on Drive (fine once the faces are cropped)')
 print('Splits made       :', 'yes' if os.path.exists('data/manifests/hashes.json') else 'not yet (step 4)')
 print('Faces cropped     :', 'yes' if os.path.exists('/content/data/grid_proc/preprocessed.csv') else 'not yet (step 6)')
-print("Aya's crops       :", 'yes' if os.path.exists('/content/data/grid_proc_aya/preprocessed.csv') else 'not yet (shared folder shortcut autosync_aya)')
+print("test+calib crops  :", 'yes' if os.path.exists('/content/data/grid_proc_aya/preprocessed.csv') else 'not yet (shared folder shortcut autosync_aya)')
 print('Movie (AVA) crops :', 'yes' if os.path.exists('/content/data/ava_proc/preprocessed.csv') else 'not yet (step 15)')
 import subprocess as _sp
 try:
@@ -128,15 +128,15 @@ print('Embeddings cached :', 'yes' if os.path.exists('/content/packed/train/inde
 code(START)
 
 md("""
-## ▶ START HERE for Aya (only when Aya works in rabab's folder, e.g. 19k / 19n on Aya's Colab)
-Aya: run THIS cell instead of START HERE. Needs the shortcut **autosync_rabab** in your My Drive (rabab's shared
-autosync folder, Editor). Everything is saved into rabab's folder; your own crops are read from your own autosync folder.
+## ▶ START HERE, second Colab account (works in the shared Drive folder, e.g. 19k / 19n)
+On the second account, run THIS cell instead of START HERE. Needs the shortcut **autosync_rabab** in your My Drive (the shared
+autosync folder, Editor). Everything is saved into the shared folder; this account's crops are read from your own autosync folder.
 """)
 AYA_START = (START.replace("PERSIST = '/content/drive/MyDrive/autosync'\n",
-                           "PERSIST = '/content/drive/MyDrive/autosync_rabab'     # rabab's folder (shortcut)\n"
-                           "AYA = '/content/drive/MyDrive/autosync'                # Aya's own folder\n"
+                           "PERSIST = '/content/drive/MyDrive/autosync_rabab'     # shared folder (shortcut)\n"
+                           "AYA = '/content/drive/MyDrive/autosync'                # this account's own folder\n"
                            "if not os.path.exists(PERSIST):\n"
-                           "    raise SystemExit('No autosync_rabab in My Drive: add a shortcut to rabab\\'s shared autosync folder and rename it autosync_rabab.')\n")
+                           "    raise SystemExit('No autosync_rabab in My Drive: add a shortcut to the shared autosync folder and rename it autosync_rabab.')\n")
              .replace("'/content/drive/MyDrive/autosync_aya/processed/", "f'{AYA}/processed/")
              .replace("/content/drive/MyDrive/autosync_aya/processed/grid_proc_aya.tar", "{AYA}/processed/grid_proc_aya.tar"))
 assert "AYA = " in AYA_START and "autosync_aya/processed" not in AYA_START
@@ -335,10 +335,10 @@ import os, csv, collections
 PER_SPK = 300
 SAVE_EVERY = 100   # save to Drive after every 100 clips, so a disconnect loses at most ~15 min
 # The work is split (31 Oct): each person runs their own list into their own folder.
-#   rabab: train + val speakers   -> OUT = 'grid_proc'      (below)
-#   Aya:   calib + test speakers  -> OUT = 'grid_proc_aya'  (docs/AYA_TASKS.md)
+#   train + val speakers   -> OUT = 'grid_proc'      (below)
+#   calib + test speakers  -> OUT = 'grid_proc_aya'  (docs/AYA_TASKS.md)
 # Test speakers are only cropped here; nobody looks at their results until the freeze.
-# rabab's speakers (finished ones are skipped). Aya: replace with yours, see AYA_TASKS.
+# train + val speakers (finished ones are skipped); for calib + test see docs/AYA_TASKS.md
 SPEAKERS = ['s11', 's12', 's14', 's16', 's19', 's22', 's23', 's9', 's13']
 OUT = 'grid_proc'
 TAR = f'{PERSIST}/processed/{OUT}.tar'          # old big file (before 5 Nov): only read, never written again
@@ -410,7 +410,7 @@ audibly. We cut the speaking moments (at least 2 s), crop the face with exactly 
 and keep the matching audio. The film itself is deleted right after cropping (copyright); only the
 small crops are kept. Films were split once (seed 0): 40 train, 5 val, 5 calib, 15 test (from AVA's
 own val films). Two checks at the end: the contact sheet (every tile should show a centred face) and
-the sync check (most clips with a clear answer should be at offset 0 or ±1). Send both to Claude.
+the sync check (most clips with a clear answer should be at offset 0 or ±1). Check both.
 """)
 code(r"""
 import csv
@@ -461,7 +461,7 @@ md("""
 ## 16c · Sync check of EVERY film (~30 min, GPU). Run after step 16 (and again after 16b)
 Checks 20 clips of each film with SyncNet. A film whose sound is delayed in the original movie (like
 2fwni_Kjf2M in the pilot) is written to `manifests/ava_exclude.txt`, and training and evaluation leave
-its clips out. Runs on the crops of whoever cropped them (Aya's are restored by START HERE).
+its clips out. Runs on the crops of whoever cropped them (the test + calib crops are restored by START HERE).
 """)
 code(r"""
 PRE_AVA = '/content/data/ava_proc/preprocessed.csv'
@@ -506,7 +506,7 @@ print({s: sum(r['split'] == s for r in rows) for s in ('train', 'val', 'calib')}
 
 md("""
 ## 17 · EDA: look at the data before the model (~10 min, CPU is fine)
-Exploratory data analysis for the report. It reads every cropped dataset that exists (GRID, Aya's GRID
+Exploratory data analysis for the report. It reads every cropped dataset that exists (GRID, the second GRID set
 speakers, AVA), the AVA labels and the Val evaluation file, and makes tables and figures: clips per
 split and per speaker or film, why clips were dropped, clip lengths, face coverage, loudness, speech
 share, a rough noise level, brightness, sharpness and mouth motion, AVA run lengths and face sizes,
@@ -633,7 +633,7 @@ for name, NAME, s_, f_, st, c in rows:
     err = '-' if f_ is None else f'{(f_ - s_) * 25:+.1f}'
     print(f"{name[:28]:28s} {NAME:20s} {s_:+7.2f} {('-' if f_ is None else f'{f_:+.3f}'):>8s} {err:>15s} {st:>9s} {(c or 0):5.2f}")
 print('Error within +-1 frame = right. Watch the BEFORE / AFTER videos in Drive: tool_out/phone_tests/<video>/<model>/')
-print('Send Claude a screenshot of the table above.')
+print('Check the table above.')
 """)
 
 md("""
@@ -692,7 +692,7 @@ for name, NAME, gt, psr, gok, fo, st, c in rows:
     print(f"{name:8s} {NAME:20s} {('-' if gt is None else f'{gt:+.3f}'):>9s} {('yes' if gok else 'NO'):>6s} "
           f"{('-' if fo is None else f'{fo:+.3f}'):>9s} {err:>15s} {st:>9s} {(c or 0):5.2f}")
 print('sure? = the phone-sound reference is clear (if NO, the clap/voice was too quiet: that take cannot be scored).')
-print('Error within +-1 frame = right. Videos: tool_out/two_device/<take>/<model>/B_face_only/. Send Claude a screenshot.')
+print('Error within +-1 frame = right. Videos: tool_out/two_device/<take>/<model>/B_face_only/.')
 """)
 
 md("""
@@ -775,7 +775,7 @@ if F['talk_laptop'] and F['group_laptop']:
 if F['no_face']:
     EXTRA += ' --no-face "%s"' % F['no_face']
 !python scripts/demo_six_cases.py --talk "{TV}" --group "{GV}" {EXTRA} --syncnet third_party/syncnet_python --ckpt {CK} --conf {CONF} --out "{OUT}" --enhance {ENH}
-print('\nTable saved as', f'{OUT}/six_cases.md', '. It is also on the web page (step 25, Saved results). Send Claude a screenshot.')
+print('\nTable saved as', f'{OUT}/six_cases.md', '. It is also on the web page (step 25, Saved results).')
 """)
 
 md("""
@@ -826,7 +826,7 @@ for dev, r in res.items():
         print(f"{dev:10s} {r['sec']:8.1f} {r['sec'] / 20:12.2f} {r['peak_ram_mb']:14d} {(r['offset'] or 0):+22.3f}")
     else:
         print(f'{dev:10s} failed (see the text above)')
-print('x real time below 1 = faster than the video plays. Send Claude a screenshot.')
+print('x real time below 1 = faster than the video plays.')
 """)
 
 md("""
@@ -871,7 +871,7 @@ for TAG, _, _ in RUNS:
     if os.path.exists(f):
         s_ = json.load(open(f))
         print(f"{TAG:22s} {fmt(s_['within_1f']):>15s} {fmt(s_['within_1f_rel']):>11s} {fmt(s_['auto']):>12s} {fmt(s_['mismatch_not_auto']):>23s}")
-print('Send Claude a screenshot of the table and the summary above.')
+print('Check the table and the summary above.')
 """)
 
 md("""
@@ -903,7 +903,7 @@ for sec, d in [(20, f'{WOUT}/{TAG}'), (30, f'{WOUT}/{TAG}_s30')]:
     au = sum(r['status'] == 'auto' for r in sh) / max(1, len(sh))
     mn = sum(r['status'] != 'auto' for r in mm) / max(1, len(mm))
     print(f"{sec:>8d} {w1:>15.2f} {au:>12.2f} {mn:>23.2f}")
-print('Send Claude a screenshot of this table.')
+print('Check this table.')
 """)
 
 md("""
@@ -921,7 +921,7 @@ for TAG in [t + rl for t in ['m1_all_seed0', 'm1_mixclean_seed0', 'm1_wild_seed0
     if os.path.exists(f'{WOUT}/{TAG}/wild_results.csv'):
         print(f'===== model {TAG} =====')
         !python scripts/show_cases.py --run {WOUT}/{TAG} --clips 5 --cases shift+1.8,mismatch
-print('Open Google Drive -> autosync -> wild_out -> <model> -> videos, and watch the clips. Send Claude what you notice.')
+print('Open Google Drive -> autosync -> wild_out -> <model> -> videos, and watch the clips. Note what you see.')
 """)
 
 md("""
@@ -940,7 +940,7 @@ print('crops used:', PRE_GRID)
 if not os.path.exists('/content/autosync/src/autosync/data/rows.py'):
     raise SystemExit('Old code: upload the newest autosync_code.zip to MyDrive/autosync, run START HERE, then this cell.')
 if len(PRE_GRID) < 2:
-    raise SystemExit("Aya's crops are missing: check the shortcut MyDrive/autosync_aya, then run START HERE again.")
+    raise SystemExit("The test + calib crops are missing: check the shortcut MyDrive/autosync_aya, then run START HERE again.")
 free = shutil.disk_usage('/content/drive/MyDrive').free / 1e9
 print(f'Google Drive free space: about {free:.1f} GB (about 7 GB is needed the first time)')
 if free < 7 and not os.path.exists(f'{PERSIST}/cache/train_all_started'):
@@ -1132,7 +1132,7 @@ for tag in ['m1_mix_seed0', 'm1_all_seed0', 'm1_all_seed0_noaug']:
         if tag == 'm1_all_seed0':
             print(f'{"  SyncNet alone " + name:28s}' + ''.join(f"{r[c]['syncnet_b']['acc1f']:9.3f}" if c in r else '        -' for c in CELLS))
     n = sum(int(r['is_match']) for r in keep if r['level'] == 'C0' and r['mode'] == 'VID')
-print('clean movie Val clips:', n, '| Send Claude a screenshot of everything above.')
+print('clean movie Val clips:', n, '| Check everything above.')
 """)
 
 md("""
@@ -1177,7 +1177,7 @@ for tag in ['m1_mixclean_seed0', 'm1_all_seed0']:
         print(f'{tag + " / " + name:34s}' + ''.join(f"{r[c]['m1']['acc1f']:9.3f}" if c in r else '        -' for c in CELLS))
         if tag == 'm1_all_seed0' and name == 'avaclean2':
             print(f'{"  SyncNet alone / avaclean2":34s}' + ''.join(f"{r[c]['syncnet_b']['acc1f']:9.3f}" if c in r else '        -' for c in CELLS))
-print('Send Claude a screenshot of this table.')
+print('Check this table.')
 """)
 
 md("""
@@ -1241,11 +1241,11 @@ if not os.environ.get('HF_TOKEN'):
 !python scripts/fetch_shofo.py --list {PERSIST}/manifests/shofo_sample.csv --n 200 --syncnet third_party/syncnet_python \
     --out /content/data/wild_proc --parts {PERSIST}/processed/wild_proc_parts --skip-from {PERSIST}/wild_in \
     --avoid {PERSIST}/manifests/shofo_test.csv {PERSIST}/manifests/shofo_calib.csv
-print('Send Claude a screenshot of the last lines. Next: 19w, then 19x, then 19m.')
+print('Check the last lines. Next: 19w, then 19x, then 19m.')
 """)
 
 md("""
-**19s+ · 200 MORE Shofo training videos (400 in total, ~4 h, GPU).** Only when Claude says so (after the 19m result
+**19s+ · 200 MORE Shofo training videos (400 in total, ~4 h, GPU).** Optional (after the 19m result
 on 200 shows a positive sign). The first 200 stay the same; 200 new ones are added. Then 19w again and 19m again
 (19m names the new model m1_wild400_seed0 by itself).
 If Colab stops: START HERE, then this cell again (finished videos are skipped).
@@ -1259,7 +1259,7 @@ if not os.environ.get('HF_TOKEN'):
 !python scripts/fetch_shofo.py --list {PERSIST}/manifests/shofo_sample.csv --n 400 --syncnet third_party/syncnet_python \
     --out /content/data/wild_proc --parts {PERSIST}/processed/wild_proc_parts --skip-from {PERSIST}/wild_in \
     --avoid {PERSIST}/manifests/shofo_test.csv {PERSIST}/manifests/shofo_calib.csv
-print('Send Claude a screenshot of the last lines. Next: 19w, then 19m.')
+print('Check the last lines. Next: 19w, then 19m.')
 """)
 
 md("""
@@ -1280,7 +1280,7 @@ if not os.environ.get('HF_TOKEN'):
 !python scripts/fetch_shofo.py --list {PERSIST}/manifests/shofo_test.csv --n 50 --seed 1 --split test \
     --syncnet third_party/syncnet_python --out /content/data/wild_proc --parts {PERSIST}/processed/wild_proc_parts \
     --skip-from {PERSIST}/wild_in --avoid {PERSIST}/manifests/shofo_sample.csv {PERSIST}/manifests/shofo_calib.csv
-print('Send Claude a screenshot of the last lines. These clips stay closed until step 21.')
+print('Check the last lines. These clips stay closed until step 21.')
 """)
 
 md("""
@@ -1302,7 +1302,7 @@ if not os.environ.get('HF_TOKEN'):
 !python scripts/fetch_shofo.py --list {PERSIST}/manifests/shofo_calib.csv --n 50 --seed 2 --split calib \
     --syncnet third_party/syncnet_python --out /content/data/wild_proc --parts {PERSIST}/processed/wild_proc_parts \
     --skip-from {PERSIST}/wild_in --avoid {PERSIST}/manifests/shofo_sample.csv {PERSIST}/manifests/shofo_test.csv
-print('Send Claude a screenshot of the last lines. Next: 19w, then 19m.')
+print('Check the last lines. Next: 19w, then 19m.')
 """)
 
 md("""
@@ -1351,7 +1351,7 @@ for split in ['train', 'val']:
         if os.path.exists(f):
             freed += os.path.getsize(f); os.remove(f)
 print(f'freed {freed / 1e9:.2f} GB on Drive (embeddings of left-out clips). Empty the Drive Trash too.')
-print('Send Claude a screenshot of the table above.')
+print('Check the table above.')
 """)
 
 md("""
@@ -1375,7 +1375,7 @@ display(Markdown(open(f'{OUT}/EDA.md').read()))
 for f in ['fig_clips', 'fig_content', 'fig_clip_sync']:
     if os.path.exists(f'{OUT}/{f}.png'):
         display(Image(f'{OUT}/{f}.png'))
-print('Send Claude screenshots of the tables and figures above.')
+print('Check the tables and figures above.')
 """)
 
 md("""
@@ -1425,12 +1425,12 @@ open(mark, 'w').write(DATA_ID + '\n')
 if not os.path.exists(f'{RUN}/best.pt') or not os.path.exists(f'{EV}/calib_{TAG}.csv'):
     !python scripts/train_head.py --train /content/packed_wild/train --val /content/packed_wild/val --out {RUN} --seed 0
 if not os.path.exists(f'{RUN}/best.pt'):
-    raise SystemExit('Training did not finish (no best.pt). Send Claude a screenshot of the lines above.')
+    raise SystemExit('Training did not finish (no best.pt). Check the lines above.')
 if not os.path.exists(f'{EV}/confidence_{TAG}.json'):                # same Calib as every earlier model (fair); 19v adds real-life Calib
     !python scripts/evaluate.py --pre {' '.join(PRE_GRID)} {PRE_AVA} --exclude {EXC} --split calib --ckpt {RUN}/best.pt \
         --syncnet third_party/syncnet_python {NOISE} --out {EV}/calib_{TAG}.csv --per-speaker 100
     if not os.path.exists(f'{EV}/calib_{TAG}.csv'):
-        raise SystemExit('The Calib scoring stopped. Send Claude a screenshot of the lines above.')
+        raise SystemExit('The Calib scoring stopped. Check the lines above.')
     !python scripts/fit_confidence.py --calib {EV}/calib_{TAG}.csv --out {EV}/confidence_{TAG}.json
 CELLS = ['CAM_C0', 'CAM_C1', 'CAM_C2', 'VID_C0', 'VID_C1', 'VID_C2']
 SETS = [('grid', ' '.join(PRE_GRID)), ('avaclean2', PRE_AVA), ('wildval', PRE_WILD)]
@@ -1470,7 +1470,7 @@ if all(a is not None and b is not None for a, b in d.values()):
     print('\nmean Acc@1f, new model minus GRID-only model (points):', {k: round(v, 1) for k, v in gain.items()})
     ok = gain['wildval'] >= 2 and gain['grid'] >= -2 and gain['avaclean2'] >= -2
     print('POSITIVE SIGN on Val:', 'YES' if ok else 'NO', '(rule: real-life Val +2 points or more, GRID and movies not worse than -2; then TikTok 18b must not be worse)')
-print('Send Claude a screenshot of this table.')
+print('Check this table.')
 """)
 
 md("""
@@ -1500,7 +1500,7 @@ for tag in TAGS:
         --syncnet third_party/syncnet_python {NOISE} --out {out} --per-speaker 100
     print(f'===== {tag}: lines fitted on GRID + movies + real-life Calib =====')
     !python scripts/fit_confidence.py --calib {out} --out {EV}/confidence_{tag}_rl.json
-print('Send Claude a screenshot of the theta lines above. Next: 18b (it tests old and new lines).')
+print('Check the theta lines above. Next: 18b (it tests old and new lines).')
 """)
 
 md("""
@@ -1535,7 +1535,7 @@ for lv in LV.split(','):
     base = m1 if lv == 'C0' else base
     drop = '' if base is None or lv == 'C0' else f'{100 * (m1 - base):+.1f}'
     print(f"{NAMES[lv]:38s} {len(x):6d} {m1:10.3f} {b:8.3f} {drop:>20s}")
-print('The damage with the biggest drop is the one to fix first. Send Claude a screenshot of this table.')
+print('The damage with the biggest drop is the one to fix first. Check this table.')
 """)
 
 md("""
@@ -1556,7 +1556,7 @@ EXTRA = f'--extra-videos {vids}' if TA else ''
 !python scripts/same_face_check.py --pre {PRE_WILD} {EXTRA} --models /content/face_models \
     --out {PERSIST}/eval/same_face --exclude-out {PERSIST}/manifests/same_face_test_exclude.txt
 print('val/calib rows = how optimistic Val/Calib may be; test rows = left out of the locked test; extra = TikTok A.')
-print('Send Claude a screenshot of the table above.')
+print('Check the table above.')
 """)
 
 md("""
@@ -1576,10 +1576,10 @@ M2 = f'{PERSIST}/checkpoints/m2_fc_wild'
 !python scripts/finetune_syncnet.py --pre {' '.join(PRE_GRID)} {PRE_WILD} --exclude {EXC} --syncnet third_party/syncnet_python \
     --musan /content/data/noise_small/musan --rirs /content/data/noise_small/rirs --out {M2} --n-val 100 --train-only fc --epochs 6
 if not os.path.exists(f'{M2}/curves.csv'):
-    raise SystemExit('19p stopped with an error: send Claude a screenshot of the red text above.')
+    raise SystemExit('19p stopped with an error: check the red text above.')
 c = pd.read_csv(f'{M2}/curves.csv')
 print(c.drop(columns=['train_loss', 'scale', 'sec'], errors='ignore').round(3).to_string(index=False))
-print('epoch -1 = original SyncNet. Send Claude a screenshot of this table.')
+print('epoch -1 = original SyncNet. Check this table.')
 """)
 
 md("""
@@ -1588,7 +1588,7 @@ SyncNet with another pretrained lip model (16 Nov). This uses Wav2Lip's "lip-syn
 i.e. different videos than SyncNet). It scores Val (GRID and clean movies) and Calib again with BOTH models and saves
 each model's vote per candidate. Then (no GPU) it tries how much the second model's vote should count, chooses that
 weight on Val, and checks it on Calib. The weights (~200 MB) are downloaded to Colab's disk each time (not to Drive).
-If Colab stops: START HERE (Aya: START HERE for Aya), then this cell again: it continues where it stopped.
+If Colab stops: START HERE (or the second-account version), then this cell again: it continues where it stopped.
 """)
 code(r"""
 import hashlib, json, os
@@ -1605,7 +1605,7 @@ if not os.path.exists(W2L) or sha(W2L) != SHA:
     os.makedirs('/content/w2l', exist_ok=True)
     !wget -q -O {W2L} https://huggingface.co/Nekochu/Wav2Lip/resolve/main/lipsync_expert.pth
     if sha(W2L) != SHA:
-        raise SystemExit('Download of the Wav2Lip expert failed or the file is different. Send Claude a screenshot.')
+        raise SystemExit('Download of the Wav2Lip expert failed or the file is different.')
 print('Wav2Lip lip-sync expert: OK')
 PRE_AVA = '/content/data/ava_proc/preprocessed.csv'
 EXC = f'{PERSIST}/manifests/ava_exclude_clean.txt'
@@ -1620,7 +1620,7 @@ for name, pre, split, n in [('val_grid', ' '.join(PRE_GRID), 'val', 100),
         --syncnet third_party/syncnet_python {NOISE} --w2l {W2L} --out {EV}/{name}_w2_{TAG}.csv --per-speaker {n}
 !python scripts/tune_expert2.py --choose {EV}/val_grid_w2_{TAG}.csv {EV}/val_avaclean2_w2_{TAG}.csv \
     --check {EV}/calib_w2_{TAG}.csv --out {EV}/expert2_{TAG}.json
-print('Send Claude a screenshot of ALL the tables above (scroll up to the first one).')
+print('Check ALL the tables above (scroll up to the first one).')
 """)
 
 md("""
@@ -1637,11 +1637,11 @@ M2 = f'{PERSIST}/checkpoints/m2_all_fixed'     # (13 Nov: new folder; the first 
 !python scripts/finetune_syncnet.py --pre {' '.join(PRE_GRID)} --syncnet third_party/syncnet_python \
     --musan /content/data/noise_small/musan --rirs /content/data/noise_small/rirs --out {M2} --n-val 100
 if not os.path.exists(f'{M2}/curves.csv'):
-    raise SystemExit('19g stopped with an error: send Claude a screenshot of the red text above.')
+    raise SystemExit('19g stopped with an error: check the red text above.')
 !python scripts/check_syncnet.py --syncnet third_party/syncnet_python --weights {M2}/best.pt
 c = pd.read_csv(f'{M2}/curves.csv')
 print(c.drop(columns=['train_loss', 'scale', 'sec'], errors='ignore').round(3).to_string(index=False))
-print('epoch -1 = original SyncNet. Send Claude a screenshot of this table.')
+print('epoch -1 = original SyncNet. Check this table.')
 """)
 
 md("""
@@ -1657,10 +1657,10 @@ M2 = f'{PERSIST}/checkpoints/m2_all_inclip'
     --musan /content/data/noise_small/musan --rirs /content/data/noise_small/rirs --out {M2} --n-val 100 \
     --negatives in-clip
 if not os.path.exists(f'{M2}/curves.csv'):
-    raise SystemExit('19g2 stopped with an error: send Claude a screenshot of the red text above.')
+    raise SystemExit('19g2 stopped with an error: check the red text above.')
 c = pd.read_csv(f'{M2}/curves.csv')
 print(c.drop(columns=['train_loss', 'scale', 'sec'], errors='ignore').round(3).to_string(index=False))
-print('epoch -1 = original SyncNet. Send Claude a screenshot of this table.')
+print('epoch -1 = original SyncNet. Check this table.')
 """)
 
 md("""
@@ -1706,22 +1706,22 @@ print('Acc@1f of M1 over seeds 0, 1, 2 (mean ± standard deviation):')
 for cell in res[0]:
     x = [res[s][cell]['m1']['acc1f'] for s in res]
     print(f'  {cell}: {np.mean(x):.3f} ± {np.std(x, ddof=1):.3f}   ', [round(v, 3) for v in x])
-print('Send Claude a screenshot of these lines.')
+print('Check these lines.')
 """)
 
 md("""
-## 20e · The sound cleaner (Aya, 21–22 Nov): clean the separate audio before SyncNet
+## 20e · The sound cleaner (21–22 Nov): clean the separate audio before SyncNet
 **What it is:** a pretrained, frozen speech-enhancement network (DeepFilterNet 3, `--enhance dfn`) cleans the separate
 audio before SyncNet embeds it (**test-time speech enhancement**). Only the audio SyncNet embeds is cleaned; the
 voice-activity row, GCC-PHAT and Wav2Lip keep the original sound. The cleaner's own delay is measured and corrected.
-Code: `src/autosync/augment/enhance.py` (Aya). On Colab's Python 3.13 DeepFilterNet runs through `dfnstream-py`
+Code: `src/autosync/augment/enhance.py`. On Colab's Python 3.13 DeepFilterNet runs through `dfnstream-py`
 (the same DeepFilterNet3 C runtime in a wheel; unofficial package).
-**Done (Aya, 21 Nov, on m1_all_seed0):** 20e-1 check (delay 15 ms, corrected), 20e-2 (19z with the cleaner: echo
+**Done (21 Nov, on m1_all_seed0):** 20e-1 check (delay 15 ms, corrected), 20e-2 (19z with the cleaner: echo
 +12.7, noise +4.3, strong compression −4.0), 20e-3 (GRID Val mean .718 → .751, 6 of 6 cells up). Kept below so they can
 be reproduced; do NOT run them again.
 **Next, on the FINAL model m1_mixclean_seed0:** 20e-A (Calib refit with the cleaner) and 20e-B (Val with vs without)
 on DIFFERENT accounts at the same time → 20e-C (TikTok A with the cleaner, needs 20e-A) → decision → 20e-D (train the
-head on cleaned sound, only if the cleaner wins). If Colab stops: START HERE (Aya: START HERE for Aya), then the cell again.
+head on cleaned sound, only if the cleaner wins). If Colab stops: START HERE (or the second-account version), then the cell again.
 """)
 
 md("""
@@ -1729,18 +1729,18 @@ md("""
 `scripts/enhance_check.py` measures on 8 Val clips: (1) the cleaner's delay after correction (must be ≤ 1 ms),
 (2) how much cleaner the noisy audio gets (SI-SDR gain in dB, for the 19z noise and echo damages). It ends with
 **PASS** or **FAIL**. If DeepFilterNet will not install or FAILS: set `ENH = 'metricgan'` in EVERY 20e cell and run
-this cell again. To also try echo removal later: `ENH = 'wpe+dfn'`. Send Claude a screenshot of the table.
+this cell again. To also try echo removal later: `ENH = 'wpe+dfn'`. Check the table.
 """)
 
 code(r"""
 if 'PERSIST' not in globals():
-    raise SystemExit('Colab restarted: run START HERE first (Aya: START HERE for Aya), then this cell again.')
+    raise SystemExit('Colab restarted: run START HERE first (or the second-account version), then this cell again.')
 import os, json, csv
 import numpy as np, pandas as pd
 PRE_GRID = [p for p in ['/content/data/grid_proc/preprocessed.csv', '/content/data/grid_proc_aya/preprocessed.csv'] if os.path.exists(p)]
 NOISE = '--musan /content/data/noise_small/musan --rirs /content/data/noise_small/rirs'
 EXC = f'{PERSIST}/manifests/ava_exclude_clean.txt'
-TAG = 'm1_all_seed0'                     # (21 Nov, DONE) the model Aya ran this on
+TAG = 'm1_all_seed0'                     # (21 Nov, DONE) the model this was run on
 ENH = 'dfn'                              # the sound cleaner, same in every 20e cell: 'dfn' (DeepFilterNet3) or 'metricgan' (backup)
 
 !pip install -q nara_wpe loguru appdirs icecream > /tmp/enh_pip.log 2>&1
@@ -1749,25 +1749,25 @@ if 'dfn' in ENH:     # (21 Nov) the official package can't be built on Colab's P
 if 'metricgan' in ENH:
     !pip install -q speechbrain >> /tmp/enh_pip.log 2>&1
 !python scripts/enhance_check.py --pre {' '.join(PRE_GRID)} {NOISE} --method {ENH}
-print('If you see red text above, run: !tail -20 /tmp/enh_pip.log  and send Claude a screenshot of both.')
+print('If you see red text above, run: !tail -20 /tmp/enh_pip.log  and check both.')
 """)
 
 md("""
 **20e-2 · 19z again WITH the sound cleaner (~3 h, GPU, no training).** Same clips, same damages, same random draws as
 19z (the level list is identical, so the two runs are paired clip by clip), now with `--enhance`. Plus ONE extra row
 without the cleaner: **"video damages only"** (C2 compression + small face + hidden mouth, clean sound) = the best a
-perfect sound cleaner could reach at C2. If Colab stops: START HERE (for Aya), 20e-1, then this cell again (it continues).
+perfect sound cleaner could reach at C2. If Colab stops: START HERE (or the second-account version), 20e-1, then this cell again (it continues).
 """)
 
 code(r"""
 if 'PERSIST' not in globals():
-    raise SystemExit('Colab restarted: run START HERE first (Aya: START HERE for Aya), then this cell again.')
+    raise SystemExit('Colab restarted: run START HERE first (or the second-account version), then this cell again.')
 import os, json, csv
 import numpy as np, pandas as pd
 PRE_GRID = [p for p in ['/content/data/grid_proc/preprocessed.csv', '/content/data/grid_proc_aya/preprocessed.csv'] if os.path.exists(p)]
 NOISE = '--musan /content/data/noise_small/musan --rirs /content/data/noise_small/rirs'
 EXC = f'{PERSIST}/manifests/ava_exclude_clean.txt'
-TAG = 'm1_all_seed0'                     # (21 Nov, DONE) the model Aya ran this on
+TAG = 'm1_all_seed0'                     # (21 Nov, DONE) the model this was run on
 ENH = 'dfn'                              # the sound cleaner, same in every 20e cell: 'dfn' (DeepFilterNet3) or 'metricgan' (backup)
 
 LV = 'C0,F_noise,F_echo,F_codec,F_face,F_crf,F_occ,C2'        # exactly the 19z list (keeps the clips paired)
@@ -1796,7 +1796,7 @@ for lv in ['C0', 'F_noise', 'F_echo', 'F_codec', 'F_face', 'F_crf', 'F_occ', 'F_
     m0, n = acc(OLD, lv, 'm1_err_s'); m1, _ = acc(NEW, lv, 'm1_err_s')
     b0, _ = acc(OLD, lv, 'b_err_s'); b1, _ = acc(NEW, lv, 'b_err_s')
     print(f"{NAMES[lv]:32s} {n:5d} {m0:11.3f} {m1:12.3f} {100 * (m1 - m0):+7.1f} {b0:14.3f} {b1:15.3f}")
-print('Keep the cleaner only if C0 does not drop and noise / echo / C2 rise. Send Claude a screenshot of this table.')
+print('Keep the cleaner only if C0 does not drop and noise / echo / C2 rise. Check this table.')
 """)
 
 md("""
@@ -1808,13 +1808,13 @@ refitted here (that needs the cleaner on Calib too: 20e-4).
 
 code(r"""
 if 'PERSIST' not in globals():
-    raise SystemExit('Colab restarted: run START HERE first (Aya: START HERE for Aya), then this cell again.')
+    raise SystemExit('Colab restarted: run START HERE first (or the second-account version), then this cell again.')
 import os, json, csv
 import numpy as np, pandas as pd
 PRE_GRID = [p for p in ['/content/data/grid_proc/preprocessed.csv', '/content/data/grid_proc_aya/preprocessed.csv'] if os.path.exists(p)]
 NOISE = '--musan /content/data/noise_small/musan --rirs /content/data/noise_small/rirs'
 EXC = f'{PERSIST}/manifests/ava_exclude_clean.txt'
-TAG = 'm1_all_seed0'                     # (21 Nov, DONE) the model Aya ran this on
+TAG = 'm1_all_seed0'                     # (21 Nov, DONE) the model this was run on
 ENH = 'dfn'                              # the sound cleaner, same in every 20e cell: 'dfn' (DeepFilterNet3) or 'metricgan' (backup)
 
 OLD = f'{PERSIST}/eval/val_grid_{TAG}.csv'
@@ -1833,14 +1833,14 @@ for name, path, col in [('ours, before', OLD, 'm1_err_s'), ('ours, cleaned', NEW
         print(f'{name:26s}' + ''.join(f'{acc(path, m, l, col):9.3f}' for m, l in CELLS))
     else:
         print(f'{name:26s} (no file {os.path.basename(path)})')
-print('Send Claude a screenshot of this table.')
+print('Check this table.')
 """)
 
 md("""
 **20e-A · New "sure enough" lines WITH the cleaner, for the final model (~6–8 h, GPU, no training).** The thresholds
 were fitted on uncleaned sound; the cleaner changes the scores they read, so the 95 % auto-sync precision only holds
 after this refit. Same Calib clips as the original calibrator of m1_mixclean_seed0 (GRID Calib speakers + clean movie
-Calib clips). First it runs Aya's check (20e-1: the cleaner must not move the sound in time, PASS/FAIL). Writes
+Calib clips). First it runs the check (20e-1: the cleaner must not move the sound in time, PASS/FAIL). Writes
 `eval/confidence_m1_mixclean_seed0_enh-dfn.json` (the old file is kept).
 """)
 code(r"""
@@ -1860,7 +1860,7 @@ print('\n=== thresholds: without cleaner vs with cleaner ===')
 for name, f in [('without', f'{EV}/confidence_{TAG}.json'), ('with cleaner', f'{EV}/confidence_{TAG}_enh-{ENH}.json')]:
     m = json.load(open(f))['m1']
     print(f"{name:14s} auto if confidence >= {m['theta']:.3f} and match >= {m['theta_match']:.3f} | no match if < {(m.get('theta_nomatch') or m['theta_match']):.3f}")
-print('Send Claude a screenshot of the PASS/FAIL line of the check and this table.')
+print('Check the PASS/FAIL line of the check and this table.')
 """)
 
 md("""
@@ -1898,7 +1898,7 @@ for name, _ in SETS:
         r = json.load(open(f))['cells']
         v = [r[c]['m1']['acc1f'] for c in CELLS if c in r]
         print(f'{name + " / " + ver:30s}' + ''.join(f"{r[c]['m1']['acc1f']:9.3f}" if c in r else '        -' for c in CELLS) + f'{sum(v) / len(v):8.3f}')
-print('Send Claude a screenshot of this table.')
+print('Check this table.')
 """)
 
 md("""
@@ -1931,7 +1931,7 @@ for NAME in ['m1_mixclean_seed0'] + [n for n, _ in RUNS]:
         s_ = json.load(open(f))
         print(f"{NAME:30s} {fmt(s_['within_1f']):>15s} {fmt(s_['within_1f_rel']):>11s} {fmt(s_['auto']):>12s} {fmt(s_['mismatch_not_auto']):>23s}")
 print('Rule (written before the result): keep the cleaner if "within 1 frame" is not lower and "wrong sound not synced" stays 1.00.')
-print('Send Claude a screenshot of this table.')
+print('Check this table.')
 """)
 
 md("""
@@ -1960,7 +1960,7 @@ RUN = f'{PERSIST}/checkpoints/{TAG}'
 if not os.path.exists(f'{RUN}/best.pt'):
     !python scripts/train_head.py --train /content/packed_enh_{ENH}/train --val /content/packed_enh_{ENH}/val --out {RUN} --seed 0
 if not os.path.exists(f'{RUN}/best.pt'):
-    raise SystemExit('The model file was not created. Send Claude a screenshot of the lines above.')
+    raise SystemExit('The model file was not created. Check the lines above.')
 !python scripts/evaluate.py --pre {' '.join(PRE_GRID)} {PRE_AVA} --exclude {EXC} --split calib --ckpt {RUN}/best.pt \
     --syncnet third_party/syncnet_python {NOISE} --out {EV}/calib_{TAG}_enh-{ENH}.csv --per-speaker 100 --enhance {ENH}
 !python scripts/fit_confidence.py --calib {EV}/calib_{TAG}_enh-{ENH}.csv --out {EV}/confidence_{TAG}_enh-{ENH}.json
@@ -1983,7 +1983,7 @@ for name, _ in SETS:
         r = json.load(open(f))['cells']
         v = [r[c]['m1']['acc1f'] for c in CELLS if c in r]
         print(f'{name + " / " + ver:40s}' + ''.join(f"{r[c]['m1']['acc1f']:9.3f}" if c in r else '        -' for c in CELLS) + f'{sum(v) / len(v):8.3f}')
-print('Then run 20e-C again (it tests the retrained model on TikTok A). Send Claude a screenshot of this table.')
+print('Then run 20e-C again (it tests the retrained model on TikTok A). Check this table.')
 """)
 
 md("""
@@ -2022,7 +2022,7 @@ if os.path.exists(CE):
     !python scripts/fit_offset_bias.py --calib {OUT} --pre-real {PRE_WILD} --conf {CE} {('--val ' + VAL) if os.path.exists(VAL) else ''}
 else:
     print('(no lines with the cleaner yet: run this cell again after 20e-A)')
-print('Send Claude a screenshot of the lines above.')
+print('Check the lines above.')
 """)
 
 md("""
@@ -2048,7 +2048,7 @@ if not os.path.exists(f'{RUN}/best.pt'):
             --syncnet third_party/syncnet_python {NOISE} --out {PERSIST}/cache/{split} --packed /content/packed_mixclean/{split} --per-speaker 300 --seed 0
     !python scripts/train_head.py --train /content/packed_mixclean/train --val /content/packed_mixclean/val --out {RUN} --seed 0 --level-probs 0.25,0.25,0.5
 if not os.path.exists(f'{RUN}/best.pt'):
-    raise SystemExit('The model file was not created. Send Claude a screenshot of the lines above.')
+    raise SystemExit('The model file was not created. Check the lines above.')
 CELLS = ['CAM_C0', 'CAM_C1', 'CAM_C2', 'VID_C0', 'VID_C1', 'VID_C2']
 SETS = [('wildval', PRE_WILD), ('avaclean2', PRE_AVA), ('grid', ' '.join(PRE_GRID))]
 for name, pre in SETS:
@@ -2075,8 +2075,8 @@ if ok:
     !python scripts/evaluate.py --pre {' '.join(PRE_GRID)} {PRE_AVA} --exclude {EXC} --split calib --ckpt {RUN}/best.pt \
         --syncnet third_party/syncnet_python {NOISE} --out {EV}/calib_{TAG}.csv --per-speaker 100
     !python scripts/fit_confidence.py --calib {EV}/calib_{TAG}.csv --out {EV}/confidence_{TAG}.json
-    print('Lines fitted. Tell Claude: it then gets the real-life offset correction (20f) and the TikTok test (18b).')
-print('Send Claude a screenshot of the table and the verdict.')
+    print('Lines fitted. Next: the real-life offset correction (20f) and the TikTok test (18b).')
+print('Check the table and the verdict.')
 """)
 
 md("""
@@ -2113,7 +2113,7 @@ for actor in [str(a) for a in range(1001, 1092)]:
     got = len(os.listdir(f'{RAW}/{actor}'))
     print(actor, 'downloaded', got, 'of 10', flush=True)
     if got == 0:
-        raise SystemExit('CREMA-D download failed (GitHub may be over its download limit). Send rabab/Claude a screenshot.')
+        raise SystemExit('CREMA-D download failed (GitHub may be over its download limit). Check the output above.')
     !python scripts/make_splits.py --crema-root {RAW}/{actor} --out /content/manifests_crema --seed 0 > /dev/null
     !python scripts/preprocess_grid.py --dataset crema-d --sources /content/manifests_crema/sources.csv --syncnet third_party/syncnet_python --out /content/data/{OUT}
     r = subprocess.run(['python', 'scripts/grid_parts.py', 'save', '--data', '/content/data', '--name', OUT,
@@ -2165,7 +2165,7 @@ VALS = ' '.join(f'{n}={EV}/val_{n}_{TAG}{SUF}.csv' for n in ['grid', 'wildval', 
 print('\n=== Val: what the tool would decide, current lines vs new lines ===')
 !python scripts/compare_confidence.py --conf {CONFS} --val {VALS} --verdict now,agree --out {EV}/compare_confidence_{TAG}{SUF}.json
 print('\nauto share = right-file pairs synced automatically; auto right = automatic answers that are right (want >= 0.95);')
-print('wrong auto = another clip\'s sound synced automatically (want 0). Send Claude a screenshot of the table and the VERDICT.')
+print('wrong auto = another clip\'s sound synced automatically (want 0). Check the table and the VERDICT.')
 """)
 
 def _head_step(step, tag, extra, rule_doc, rule_code, build=None, also=(), calib=True):
@@ -2190,14 +2190,14 @@ TEACHER = f'{PERSIST}/checkpoints/{TAG0}/best.pt'
 import torch                                      # (24 Nov) check the GPU FIRST: packing the features takes ~20 min
 if not torch.cuda.is_available():
     raise SystemExit('NO GPU in this tab (checked before the slow packing, so nothing is lost). Run the GPU check cell '
-                     'and send Claude a screenshot of what it prints.')
+                     'and check what it prints.')
 print('GPU:', torch.cuda.get_device_name(0))
 if not os.path.exists(PRE_WILD):                 # (23 Nov) fail now, not after hours of training
     raise SystemExit('The real-life crops are not loaded (no wild_proc/preprocessed.csv). Run START HERE again; '
-                     'if it still says no, send Claude a screenshot of the START STATUS lines.')
+                     'if it still says no, check the START STATUS lines.')
 """ + train + r"""
 if not os.path.exists(f'{RUN}/best.pt'):
-    raise SystemExit('The model file was not created. Send Claude a screenshot of the lines above.')
+    raise SystemExit('The model file was not created. Check the lines above.')
 CELLS = ['CAM_C0', 'CAM_C1', 'CAM_C2', 'VID_C0', 'VID_C1', 'VID_C2']
 SETS = [('wildval', PRE_WILD), ('avaclean2', PRE_AVA), ('grid', ' '.join(PRE_GRID))]
 for name, pre in SETS:                             # (26 Nov) always run: evaluate.py resumes the missing groups; a shell line that
@@ -2230,8 +2230,8 @@ print(f'\nGRID Val {g:+.1f} points, real-life Val {w:+.1f} points -> KEEP: {"YES
     !python scripts/evaluate.py --pre {' '.join(PRE_GRID)} {PRE_AVA} --exclude {EXC} --split calib --ckpt {RUN}/best.pt \
         --syncnet third_party/syncnet_python {NOISE} --out {EV}/calib_{TAG}.csv --per-speaker 100
     !python scripts/fit_confidence.py --calib {EV}/calib_{TAG}.csv --out {EV}/confidence_{TAG}.json
-    print('Lines fitted. Tell Claude: it then gets the real-life offset correction (20f) and the TikTok test (18b).')
-""" if calib else "") + r"""print('Send Claude a screenshot of the table and the verdict.')
+    print('Lines fitted. Next: the real-life offset correction (20f) and the TikTok test (18b).')
+""" if calib else "") + r"""print('Check the table and the verdict.')
 """
 
 
@@ -2307,7 +2307,7 @@ print(f"{TAG:28s} {s1['within_1f']:15.3f} {s1['within_1f_rel']:11.3f} {s1['auto'
 ok = s1['within_1f'] >= w0 - 0.023 - 1e-9 and s1['mismatch_not_auto'] >= 0.999
 print(f"\n@VERDICT@: {'YES' if ok else 'NO'} "
       '(rule: within 1 frame not lower by more than one case AND wrong sound never synced)')
-print('Send Claude a screenshot of the lines above.')
+print('Check the lines above.')
 """
 
 
@@ -2338,7 +2338,7 @@ if not PAIRS:
 r = json.load(open(f'{EV}/compare_final_vs_small.json'))
 ok = all(r[n]['non_inferior'] for n in ('grid', 'wildval') if n in r)
 print(f"\nSMALL HEAD NOT WORSE THAN THE FINAL HEAD ON REAL-LIFE AND GRID VAL (within 1 point): {'YES' if ok else 'NO'}")
-print('Send Claude a screenshot of the table and this line.')
+print('Check the table and this line.')
 """)
 
 md("""
@@ -2377,7 +2377,7 @@ json.dump(c_new, open(NEW, 'w'), indent=2)
 VALS = ' '.join(f'{n}={EV}/val_{n}_{TAG}.csv' for n in ['grid', 'wildval', 'avaclean2'] if os.path.exists(f'{EV}/val_{n}_{TAG}.csv'))
 print('\n=== Val: one set of thresholds vs one per mode ===')
 !python scripts/compare_confidence.py --conf now={NOW} mode={NEW} --val {VALS} --verdict now,mode --out {EV}/compare_confidence_{TAG}_mode.json
-print('Send Claude a screenshot of the table and the VERDICT.')
+print('Check the table and the VERDICT.')
 """)
 
 md("""
@@ -2445,7 +2445,7 @@ if not PAIRS:
 r = json.load(open(f'{EV}/compare_final_vs_attn.json'))
 better = r['grid']['overall']['ci95'][0] > 0 and r['wildval']['non_inferior']
 print(f"\nATTENTION HEAD REALLY BETTER ON GRID VAL AND NOT WORSE ON REAL-LIFE VAL: {'YES' if better else 'NO'}")
-print('Send Claude a screenshot of the table and this line.')
+print('Check the table and this line.')
 """)
 
 md("""
@@ -2460,7 +2460,7 @@ import os
 TAGS = ['m1_mixclean_seed0', 'm1_mixclean_small_seed0', 'm1_mixclean_hard_seed0', 'm1_mixclean_cf_seed0',
         'm1_mixclean_ens_seed0', 'm1_mixclean_attn_seed0', 'm1_mixclean_attn_seed1']
 !python scripts/val_coverage.py --eval-dir {PERSIST}/eval --tags {' '.join(TAGS)}
-print('Send Claude a screenshot of ALL the lines above.')
+print('Check ALL the lines above.')
 """)
 
 md("""
@@ -2490,9 +2490,9 @@ def n_clips(path):
     return len({r['clip'] for r in csv.DictReader(open(path))})
 REF = f'{EV}/val_grid_m1_mixclean_attn_seed0.csv'          # a head that was scored on all 300 clips
 if not os.path.exists(REF):
-    raise SystemExit('The attention head file is missing: nothing to compare the clip count with. Tell Claude.')
+    raise SystemExit('The attention head file is missing: nothing to compare the clip count with. Check the earlier steps.')
 if not os.path.exists(f'{OLD}_report.json'):
-    raise SystemExit('The final head Val file is missing. Tell Claude.')
+    raise SystemExit('The final head Val file is missing. Check the earlier steps.')
 os.makedirs(f'{EV}/old_200clips', exist_ok=True)
 if n_clips(f'{OLD}.csv') < n_clips(REF):                    # keep the old 200-clip files once, before they are replaced
     for ext in ('.csv', '_report.json', '_report.md'):
@@ -2523,7 +2523,7 @@ for label, tag, kind in HEADS:
     w = mean_acc(tag, 'wildval') - mean_acc(TAG0, 'wildval')
     ok = (g >= -0.5 and w >= -0.5) if kind == 'small' else (g >= 1 and w >= -0.5)
     print(f"{label:26s} {mean_acc(tag, 'grid'):6.1f} {g:+8.1f} {mean_acc(tag, 'wildval'):10.1f} {w:+8.1f}  {'KEEP: YES' if ok else 'KEEP: NO'}")
-print('Send Claude a screenshot of the table.')
+print('Check the table.')
 """)
 
 md("""
@@ -2594,7 +2594,7 @@ if not os.path.exists(PRE_WILD):
     raise SystemExit('The real-life crops are not loaded (no wild_proc/preprocessed.csv). Run START HERE again.')
 !python scripts/vote_eval.py --pre {PRE_WILD} --exclude {EXC} --ckpt {PERSIST}/checkpoints/{TAG0}/best.pt \
     --syncnet third_party/syncnet_python {NOISE} --out {OUT} @LIMIT@
-print('Send Claude a screenshot of ALL the lines above.')
+print('Check ALL the lines above.')
 """
 code(_VOTE_CELL.replace('@SUFFIX@', '_smoke').replace('@LIMIT@', '--limit 3'))
 
@@ -2621,7 +2621,7 @@ TAG0 = 'm1_mixclean_seed0'
 EV, WIN, WOUT = f'{PERSIST}/eval', f'{PERSIST}/wild_in', f'{PERSIST}/wild_out'
 for f in (f'{PERSIST}/checkpoints/{TAG0}/best.pt', f'{EV}/confidence_{TAG0}.json', f'{WOUT}/{TAG0}/wild_results.csv'):
     if not os.path.exists(f):
-        raise SystemExit(f'Missing {f}. Tell Claude.')
+        raise SystemExit(f'Missing {f}. Check the earlier steps.')
 VIDS = sorted(f for f in glob.glob(f'{WIN}/*') if f.lower().endswith(('.mp4', '.mov', '.avi', '.mkv', '.webm')))
 if len(VIDS) < 2:
     raise SystemExit('The TikTok group A clips are not in MyDrive/autosync/wild_in.')
@@ -2659,7 +2659,7 @@ print(f'cases fixed by the vote: {fixed}, broken: {broken}; answers more than 1 
 ok = s1['within_1f'] >= w0 - 0.023 - 1e-9 and s1['mismatch_not_auto'] >= 0.999
 print(f"\nWINDOW VOTE PASSES THE TIKTOK A CHECK: {'YES' if ok else 'NO'} "
       '(rule: within 1 frame not lower by more than one case AND wrong sound never synced)')
-print('Send Claude a screenshot of the lines above.')
+print('Check the lines above.')
 """)
 
 md("""
@@ -2680,7 +2680,7 @@ MEMBERS = [TAG0, 'm1_mixclean_hard_seed0', 'm1_mixclean_cf_seed0']        # fixe
 PATHS = [f'{PERSIST}/checkpoints/{m}/best.pt' for m in MEMBERS]
 missing = [m for m, p in zip(MEMBERS, PATHS) if not os.path.exists(p)]
 if missing:
-    raise SystemExit(f'These heads are not on Drive yet: {missing}. Run their steps first (20g, 20k), or tell Claude.')
+    raise SystemExit(f'These heads are not on Drive yet: {missing}. Run their steps first (20g, 20k).')
 if not os.path.exists(f'{RUN}/best.pt'):
     !python scripts/make_ensemble.py --members {' '.join(PATHS)} --out {RUN}
 """))
@@ -2708,10 +2708,10 @@ EV = f'{PERSIST}/eval'
 OLD, CAL, RL = f'{EV}/confidence_{TAG0}.json', f'{EV}/calib_{TAG0}.csv', f'{EV}/calib_rl_{TAG0}.csv'
 for f in (OLD, CAL):
     if not os.path.exists(f):
-        raise SystemExit(f'Missing {f}: the final model\'s files from the earlier steps are not on Drive. Tell Claude.')
+        raise SystemExit(f'Missing {f}: the final model\'s files from the earlier steps are not on Drive. Check the earlier steps.')
 vals = [f'{n}={EV}/val_{n}_{TAG0}.csv' for n in ('grid', 'wildval', 'avaclean2') if os.path.exists(f'{EV}/val_{n}_{TAG0}.csv')]
 if not vals:
-    raise SystemExit('No Val files (eval/val_*_m1_mixclean_seed0.csv) on Drive. Tell Claude.')
+    raise SystemExit('No Val files (eval/val_*_m1_mixclean_seed0.csv) on Drive. Check the earlier steps.')
 cmd = f'python -u scripts/window_threshold_report.py --conf {OLD} --calib {CAL} --val {" ".join(vals)} --out-conf {EV}/confidence_{TAG0}_w80.json'
 if os.path.exists(RL):
     cmd += f' --calib-rl {RL}'
@@ -2721,8 +2721,8 @@ p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.
 for line in p.stdout:
     print(line, end='', flush=True)
 if p.wait() != 0:
-    raise SystemExit('FAILED (see the lines above). Send Claude a screenshot of ALL the lines above.')
-print('\nDONE. Send Claude a screenshot of ALL the lines above (it is long: scroll and send 2 or 3 screenshots).')
+    raise SystemExit('FAILED (see the lines above). Check ALL the lines above.')
+print('\nDONE. Check ALL the lines above (the output is long: scroll).')
 """)
 
 md("""
@@ -2756,14 +2756,14 @@ p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.
 for line in p.stdout:
     print(line, end='', flush=True)
 if p.wait() != 0:
-    raise SystemExit('FAILED (see the lines above). Send Claude a screenshot of ALL the lines above.')
-print('\nDONE. Send Claude a screenshot of ALL the lines above.')
+    raise SystemExit('FAILED (see the lines above). Check ALL the lines above.')
+print('\nDONE. Check ALL the lines above.')
 """)
 
 md("""
 **21-0 · The freeze: write down the final choice (1 s, on 25 Nov, after the team agrees).** Saves `FREEZE.json` with the
 final model, the sound cleaner (on or off) and the calibrator file. Steps 18h, 21 and 25 read it, so all three use
-the same frozen system. Change the three lines only as Claude tells you after the 20e/20g/20h verdicts.
+the same frozen system. Change the three lines only as decided after the 20e/20g/20h verdicts.
 """)
 code(r"""
 import json, os, datetime
@@ -2775,7 +2775,7 @@ if not os.path.exists(f) or not os.path.exists(f"{PERSIST}/checkpoints/{FINAL['m
     raise SystemExit('The model or the calibrator file does not exist. If it is the _w80.json file: run step 20x first. Otherwise check the three lines.')
 FINAL['frozen_at_utc'] = datetime.datetime.utcnow().isoformat(timespec='seconds')
 json.dump(FINAL, open(f'{PERSIST}/FREEZE.json', 'w'), indent=2)
-print(json.dumps(FINAL, indent=2)); print('Saved FREEZE.json. Send Claude a screenshot.')
+print(json.dumps(FINAL, indent=2)); print('Saved FREEZE.json.')
 """)
 
 md("""
@@ -2839,7 +2839,7 @@ print('using', preds)
 if os.path.exists(f'{EV}/T_shofo.csv'):
     !python scripts/clip_factors.py --pre /content/data/wild_proc/preprocessed.csv --split test --by speaker --out {EV}/factors_shofo_test.csv
     !python scripts/subgroup_report.py --pred {EV}/T_shofo.csv --key speaker --factors {EV}/factors_shofo_test.csv --tol-frames 2 --out {EV}/subgroups_shofo
-print('Figures are in', f'{EV}/figures', 'and the fairness table in', f'{EV}/subgroups_shofo. Send Claude screenshots of the tables.')
+print('Figures are in', f'{EV}/figures', 'and the fairness table in', f'{EV}/subgroups_shofo. Check the tables.')
 """)
 
 md("""

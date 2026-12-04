@@ -25,7 +25,7 @@ Expected from the last line (equals `models/FREEZE.json`):
 python scripts/rebuild_locked_table.py
 ```
 
-Expected: `MATCH` for GRID (AutoSync .755, SyncNet alone .729) and CREMA-D (.795, .779). The per-clip files are in
+Expected: `MATCH` for GRID (AutoSync .755, SyncNet alone .729), CREMA-D (.795, .779) and Shofo (.795, .791). The per-clip files are in
 `results/per_clip/`.
 
 ## What the tool does

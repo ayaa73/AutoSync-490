@@ -1,7 +1,7 @@
 # Contribution Record: AutoSync (EECE 490)
 
 ## Team
-- rabab Kanaan (GitHub: rababkanaan2006-pixel)
+- Rabab Kanaan (GitHub: rababkanaan2006-pixel)
 - Aya Halawi (GitHub: ayaa73)
 
 ## Statement of contribution

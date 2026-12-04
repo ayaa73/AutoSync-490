@@ -40,4 +40,4 @@ web page and the Docker image.
 | Working application | `Dockerfile`, `src/autosync/serving/`, `README.md` (Run it); screenshots in `docs/screenshots/` |
 | End-to-end reliability | Report Section 11; `tests/test_api_robust.py`; `results/` demo and load test |
 | Recommendation | Report Section 12 |
-| Independent reproduction | `README.md` (install and run), `notebooks/`, `models/SHA256SUMS`, `CONTRIBUTIONS.md` |
+| Independent reproduction | `README.md` (install and run), `notebooks/` (`autosync_colab_submission.ipynb`: experiment steps, plus section 26 to run the final app; saved results are in `results/`), `models/SHA256SUMS`, `CONTRIBUTIONS.md` |

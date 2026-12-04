@@ -12,6 +12,8 @@ Here are the demos. Feel free to try it out yourself (see the steps below).
 - [Demo links](report/AutoSync_Demo_Links.docx), a separate document added for easier access
 - [Presentation slides](report/AutoSync_Presentation.pptx)
 
+**Quickest way to try it:** use [Docker](#other-option-docker). You do not need to install Python or FFmpeg, or download the models by hand.
+
 ## 1. Install these first
 
 | Program | Windows | macOS | Ubuntu / Debian |
@@ -125,6 +127,11 @@ On Windows, if activation is blocked, run the `Set-ExecutionPolicy` line from st
 | `ffmpeg` is not recognised | Install FFmpeg, then reopen the terminal. |
 | `No module named ...` | Activate `.venv`, then repeat step 3. |
 | A model file is only a few KB | The download failed. Run its `curl` line again. |
+| `git` is not recognised | Install Git (step 1), then close and reopen the terminal. |
+| `python` is not recognised | Install Python 3.11 and make sure it is on PATH, then reopen the terminal. |
+| `sfd_face.pth` or `syncnet_v2.model` not found | Go to the `AutoSync-490` folder and repeat the two `curl` lines of step 4 inside `third_party/syncnet_python`. |
+| `No such file or directory` | Check that the terminal is in the `AutoSync-490` folder. |
+| `Activate.ps1` cannot be loaded | Run the `Set-ExecutionPolicy` line from step 3, then activate again. |
 
 ## Other option: Docker
 

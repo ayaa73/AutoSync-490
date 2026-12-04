@@ -15,7 +15,8 @@ Both team members contributed equally to this project and share responsibility f
 | Model training, calibration and locked-test evaluation on Colab | Both members ran experiments and checked results |
 | Experiments (attention head, window vote, width test, load test) | Both members ran and reviewed them |
 | Web page and one-click window (frontend, GUI tests) | Aya Halawi |
-| Backend service, Docker, continuous integration | Both members reviewed and tested |
+| Backend service, continuous integration | Both members reviewed and tested |
+| Docker containerization (Dockerfile and container setup) | rabab Kanaan |
 | Report, slides, talk and documentation | Both members |
 
 ## Use of an AI coding assistant

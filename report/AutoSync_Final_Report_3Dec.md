@@ -1,7 +1,7 @@
 # AutoSync: Final Project Report
 
 **EECE 490/690 – Introduction to Machine Learning**
-**Team:** rabab Kanaan and Aya Halawi
+**Team:** Rabab Kanaan and Aya Halawi
 **Date:** December 3, 2026
 
 ## Where to Find Each Criterion
@@ -183,7 +183,7 @@ Both smaller heads (33,313 and 96,033 parameters) lost to the final head under r
 
 **What a reviewer can check:** The repository contains the exact frozen model files (`models/best.pt`, `models/confidence.json`) and the freeze record (`models/FREEZE.json`) with SHA-256 checksums. A reviewer can run `sha256sum -c SHA256SUMS` to verify the exact weights, then run `docker build -t autosync .` and `docker run ...` to start the API. The automated checks run the tool on a known test pair (SyncNet's example video with its audio shifted by 0.30 s) and compare the answer with the expected offset. The locked-test tables are in the hand-in files (LOCKED_TEST_RESULTS_28Nov), and the Colab notebook (`autosync_colab.ipynb`) lists every step in order.
 
-**Who did what:** The contribution record is in `CONTRIBUTIONS.md` in the repository. It states each member's role and the role of the AI coding assistant (Claude), which wrote most of the source code and first drafts of the documents, while the team set the goals, ran the experiments, verified the results and chose what to keep. rabab Kanaan containerized the service with Docker (the `Dockerfile` and the container setup used to run the API and web page).
+**Who did what:** The contribution record is in `CONTRIBUTIONS.md` in the repository. It states each member's role and the role of the AI coding assistant (Claude), which wrote most of the source code and first drafts of the documents, while the team set the goals, ran the experiments, verified the results and chose what to keep. Rabab Kanaan containerized the service with Docker (the `Dockerfile` and the container setup used to run the API and web page).
 
 **Rerunning the main comparison from the per-clip files:** The repository holds the per-clip results of the three locked tests (`results/per_clip/T1_grid.csv.gz`, `T_crema.csv.gz`, `T_shofo.csv.gz`: one row per clip and damage cell, with the error of AutoSync and of SyncNet alone). Running `python scripts/rebuild_locked_table.py` recomputes the headline comparison from these files: AutoSync .755 against SyncNet alone .729 on GRID, and .795 against .779 on CREMA-D, and .795 against .791 on Shofo (accuracy within 80 ms, mean of six damage cells; the Shofo SyncNet value rebuilds as .7905, within the .001 tolerance). The script prints MATCH when the rebuilt numbers equal the reported ones within .001; on the files in the repository they match.
 

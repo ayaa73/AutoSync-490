@@ -1,6 +1,6 @@
 # AutoSync demo v2 (2 clean, 2 medium, 2 hard; video with its own sound and silent video): results of 28 Nov 2026
 
-Source: output pasted by rabab on 28 Nov 2026, 22:44 Beirut (cell `paste_cells/22-demo_2clean_2medium_2hard.py`). Frozen system `m1_mixclean_seed0`, confidence file `confidence_m1_mixclean_seed0_w80.json` (automatic line 0.823, window of error 80 ms). Two TikTok clips of the six-cases test: A (one person, `talk.mp4`) and B (`group.mp4`). Files on Drive: `autosync/tool_out/demo_levels/m1_mixclean_seed0_w80_v2/demo_levels.md` and `.json`.
+Source: output pasted by Rabab on 28 Nov 2026, 22:44 Beirut (cell `paste_cells/22-demo_2clean_2medium_2hard.py`). Frozen system `m1_mixclean_seed0`, confidence file `confidence_m1_mixclean_seed0_w80.json` (automatic line 0.823, window of error 80 ms). Two TikTok clips of the six-cases test: A (one person, `talk.mp4`) and B (`group.mp4`). Files on Drive: `autosync/tool_out/demo_levels/m1_mixclean_seed0_w80_v2/demo_levels.md` and `.json`.
 
 **Verdicts: PASS 5, SAFE 7, MISSED 0, FAIL 0 (of 12).** FAIL (the tool synced by itself and was wrong) is the only really bad outcome: it did not happen.
 

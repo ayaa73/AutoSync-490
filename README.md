@@ -2,7 +2,7 @@
 
 AutoSync lines up a video with a separately recorded audio file. It tells you whether the audio belongs to the video, how far to shift it, and how sure it is.
 
-EECE 490 project by rabab Kanaan and Aya Halawi.
+EECE 490 project by Rabab Kanaan and Aya Halawi.
 
 ## 1. Install these first
 

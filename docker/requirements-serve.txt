@@ -10,3 +10,5 @@ webrtcvad-wheels>=2.0.11
 fastapi>=0.110
 uvicorn[standard]>=0.29
 python-multipart>=0.0.9
+# fastapi breaks with opentelemetry-api 1.46.0 (get_logger TypeError)
+opentelemetry-api<1.46

@@ -1,6 +1,6 @@
 # AutoSync: results of the locked final tests (run once, evening of 28 Nov 2026)
 
-Source: the output of the cell `paste_cells/21-both_freeze_and_final_tests.py`, pasted by rabab on 28 Nov 2026, 21:14 Beirut. The files are on rabab's Drive in `autosync/eval/final/` (`T1_grid.csv`, `T_crema.csv`, `T_shofo.csv`, the `*_report` folders, `figures/`, `factors_shofo_test.csv`, `subgroups_shofo/`). Nothing was tuned on these sets: the system was frozen first (`FREEZE.json`, 28 Nov 15:22 UTC; best.pt sha256 `37e78674...`, calibrator `d0b391ea...`).
+Source: the output of the cell `paste_cells/21-both_freeze_and_final_tests.py`, pasted by Rabab on 28 Nov 2026, 21:14 Beirut. The files are on Rabab's Drive in `autosync/eval/final/` (`T1_grid.csv`, `T_crema.csv`, `T_shofo.csv`, the `*_report` folders, `figures/`, `factors_shofo_test.csv`, `subgroups_shofo/`). Nothing was tuned on these sets: the system was frozen first (`FREEZE.json`, 28 Nov 15:22 UTC; best.pt sha256 `37e78674...`, calibrator `d0b391ea...`).
 
 ## 1. What was run
 

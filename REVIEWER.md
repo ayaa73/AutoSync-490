@@ -19,6 +19,15 @@ Expected from the tests: no failures. On GitHub (Linux, Python 3.11, commit fc85
 Expected from the last line (equals `models/FREEZE.json`):
 `37e786749d5e685a8a0aa5ec5ed151d93e23e2e768805a2ea8340614082f9756`
 
+## Rebuild the main comparison from the per-clip files
+
+```bash
+python scripts/rebuild_locked_table.py
+```
+
+Expected: `MATCH` for GRID (AutoSync .755, SyncNet alone .729) and CREMA-D (.795, .779). The per-clip files are in
+`results/per_clip/`.
+
 ## What the tool does
 
 Input: one video and one separate audio file. Output: match yes/no, offset, a calibrated confidence, and one of three

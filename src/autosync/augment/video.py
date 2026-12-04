@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Dict, Tuple
 
 import numpy as np
@@ -119,6 +120,15 @@ def drop_dup_indices(n: int, rng: np.random.Generator, rate: float) -> np.ndarra
     return idx
 
 
+@lru_cache(maxsize=None)
+def frame_sync_option() -> str:
+    """The FFmpeg option for the frame timing mode: -fps_mode, or -vsync on builds too old to have it."""
+    probe = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "nullsrc=d=0.04", "-fps_mode", "passthrough", "-f", "null", "-"],
+        capture_output=True)
+    return "-fps_mode" if probe.returncode == 0 else "-vsync"
+
+
 def h264_roundtrip(x: np.ndarray, crf: int, fps: int = C.FPS) -> np.ndarray:
     """Encode with libx264 at the given CRF and decode back, frame-exact."""
     T, H, W, _ = x.shape
@@ -127,7 +137,7 @@ def h264_roundtrip(x: np.ndarray, crf: int, fps: int = C.FPS) -> np.ndarray:
          "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p",
          "-f", "matroska", "-"], input=np.ascontiguousarray(x).tobytes(), check=True, capture_output=True).stdout
     dec = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-vsync", "passthrough", "-"],
+        ["ffmpeg", "-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", frame_sync_option(), "passthrough", "-"],
         input=enc, check=True, capture_output=True).stdout
     y = np.frombuffer(dec, np.uint8).reshape(-1, H, W, 3)
     if len(y) != T:

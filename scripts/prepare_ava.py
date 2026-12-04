@@ -39,6 +39,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from autosync import constants as C  # noqa: E402
+from autosync.augment.video import frame_sync_option  # noqa: E402
 from autosync.data.crops import crop_frame, interpolate_boxes, smooth_boxes  # noqa: E402
 
 FILE_LIST = "https://s3.amazonaws.com/ava-dataset/annotations/ava_file_names_trainval_v2.1.txt"
@@ -177,7 +178,7 @@ def main():
                 cut = Path(tmp) / "cut.mp4"
                 print("cutting minutes 15-30 to 25 fps", flush=True)
                 subprocess.run(["ffmpeg", "-v", "error", "-ss", str(T0), "-i", str(raw), "-t", str(T1 - T0),
-                                "-vf", f"scale=-2:'min({a.height},ih)'", "-r", "25", "-vsync", "cfr",
+                                "-vf", f"scale=-2:'min({a.height},ih)'", "-r", "25", frame_sync_option(), "cfr",
                                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an", str(cut)], check=True)
                 wav = Path(tmp) / "cut.wav"
                 subprocess.run(["ffmpeg", "-v", "error", "-ss", str(T0), "-i", str(raw), "-t", str(T1 - T0),
